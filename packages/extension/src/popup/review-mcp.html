@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>AgentLink — Review MCP Server</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body style="width:auto;padding:14px;">
+    <header>
+      <h1>Review MCP Server</h1>
+      <span id="agent-badge" class="badge"></span>
+    </header>
+    <div id="content" class="card">Loading…</div>
+    <div class="card">
+      <h2>Registration Scope</h2>
+      <div class="radios">
+        <label><input type="radio" name="scope" value="session" checked /> Allow for this session (recommended)</label>
+        <label><input type="radio" name="scope" value="project" /> Install in project config</label>
+        <label><input type="radio" name="scope" value="global" /> Install permanently (global)</label>
+      </div>
+      <div id="stdio-opt" style="display:none;margin-top:10px;">
+        <label class="err-box" style="display:block;">
+          <input type="checkbox" id="allow-stdio" />
+          I trust and explicitly approve running this local <strong>stdio</strong> command
+        </label>
+      </div>
+    </div>
+    <div class="row" style="justify-content:flex-end;margin-top:8px;">
+      <button id="deny">Deny</button>
+      <button id="approve" class="primary">Approve</button>
+    </div>
+    <script type="module" src="review-mcp.js"></script>
+  </body>
+</html>

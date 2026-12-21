@@ -1,0 +1,31 @@
+name: Monthly CLI Compatibility Check
+
+on:
+  schedule:
+    - cron: '0 6 1 * *' # 1st of every month, 06:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  fixtures:
+    name: Run CLI parser fixtures
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install & run native-host fixtures
+        run: |
+          npm ci
+          npm run build -w @web-agent-link/protocol
+          npm run build -w @web-agent-link/core-engine
+          npm run build -w @web-agent-link/native-host
+          npm run test -w @web-agent-link/native-host

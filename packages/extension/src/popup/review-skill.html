@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>AgentLink — Review Skill Bundle</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body style="width:auto;padding:14px;">
+    <header>
+      <h1>Review Skill Bundle</h1>
+      <span id="agent-badge" class="badge"></span>
+    </header>
+    <div id="content" class="card">Loading…</div>
+    <div class="card">
+      <h2>Install Scope</h2>
+      <div class="radios">
+        <label><input type="radio" name="scope" value="session" checked /> This session only (recommended)</label>
+        <label><input type="radio" name="scope" value="project" /> Project folder</label>
+        <label><input type="radio" name="scope" value="global" /> Global user folder</label>
+      </div>
+      <div id="script-opt" style="display:none;margin-top:10px;">
+        <label class="warn-box">
+          <input type="checkbox" id="allow-scripts" />
+          Allow executable scripts (quarantined by default)
+        </label>
+      </div>
+    </div>
+    <div class="row" style="justify-content:flex-end;margin-top:8px;">
+      <button id="deny">Deny</button>
+      <button id="approve" class="primary">Approve</button>
+    </div>
+    <script type="module" src="review-skill.js"></script>
+  </body>
+</html>

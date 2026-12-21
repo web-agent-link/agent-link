@@ -1,0 +1,38 @@
+{
+  "name": "@web-agent-link/native-host",
+  "version": "0.1.0",
+  "description": "On-demand Native Messaging host connecting AgentLink extensions to locally installed coding CLIs (claude, codex, copilot, gemini, opencode).",
+  "license": "MIT",
+  "type": "module",
+  "keywords": ["agentlink", "native-messaging", "mcp", "skills", "cli"],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/web-agent-link/agent-link.git",
+    "directory": "packages/native-host"
+  },
+  "homepage": "https://github.com/web-agent-link/agent-link#readme",
+  "bugs": {
+    "url": "https://github.com/web-agent-link/agent-link/issues"
+  },
+  "files": ["dist/src", "dist/scripts", "README.md", "LICENSE"],
+  "main": "./dist/src/index.js",
+  "types": "./dist/src/index.d.ts",
+  "bin": {
+    "agentlink-host": "./dist/src/main.js"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "@web-agent-link/protocol": "0.1.0",
+    "@web-agent-link/core-engine": "0.1.0"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "bundle:standalone": "node scripts/bundle-standalone.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node --test dist/test/*.test.js",
+    "register:dev": "node dist/scripts/register-dev.js",
+    "unregister:dev": "node dist/scripts/unregister-dev.js"
+  }
+}

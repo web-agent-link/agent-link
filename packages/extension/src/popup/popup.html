@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>AgentLink</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <header>
+      <h1>AgentLink</h1>
+      <span id="host-badge" class="badge">Checking…</span>
+    </header>
+    <nav class="tabs">
+      <button class="tab active" data-tab="status">Status</button>
+      <button class="tab" data-tab="installed">Installed</button>
+      <button class="tab" data-tab="audit">Audit</button>
+    </nav>
+    <div id="error-banner" style="display:none;margin-bottom:8px;"></div>
+
+    <div id="tab-status" class="tab-panel">
+      <section id="helper-cta" class="card" style="display:none;"></section>
+      <section id="active-site" class="card"></section>
+      <section class="card">
+        <h2>Local Agents</h2>
+        <ul id="agent-list"></ul>
+      </section>
+      <section class="card">
+        <h2>Approved Sites</h2>
+        <ul id="consent-list"></ul>
+      </section>
+    </div>
+
+    <div id="tab-installed" class="tab-panel" style="display:none;">
+      <section class="card">
+        <h2>Managed Skills</h2>
+        <ul id="installed-skills"></ul>
+      </section>
+      <section class="card">
+        <h2>Registered MCP (Redacted)</h2>
+        <ul id="installed-mcp"></ul>
+      </section>
+    </div>
+
+    <div id="tab-audit" class="tab-panel" style="display:none;">
+      <section class="card">
+        <h2>Recent Actions</h2>
+        <ul id="audit-list"></ul>
+      </section>
+    </div>
+
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>

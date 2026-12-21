@@ -1,0 +1,75 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    name: Validate (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4 # Pin commit SHAs before production release (see docs/PUBLISHING_PLAN.md)
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build, typecheck, and test all workspaces
+        run: npm run validate
+
+      - name: Bundle standalone native host
+        run: npm run bundle:standalone -w @web-agent-link/native-host
+
+      - name: Verify standalone --doctor --json
+        run: node packages/native-host/dist/standalone/agentlink-host.cjs --doctor --json
+
+      - name: Run Rust core-wasm unit tests
+        run: cargo test --manifest-path packages/core-wasm/Cargo.toml
+
+  security:
+    name: Dependency & Audit Checks
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: npm audit (high+)
+        run: npm audit --audit-level=high
+
+      - name: Dependency review (PRs)
+        if: github.event_name == 'pull_request'
+        uses: actions/dependency-review-action@v4

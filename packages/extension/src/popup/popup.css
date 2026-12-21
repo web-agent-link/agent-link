@@ -1,0 +1,86 @@
+* { box-sizing: border-box; }
+body {
+  width: 340px;
+  margin: 0;
+  padding: 12px;
+  background: #0b1016;
+  color: #e2e8f0;
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 12px;
+}
+header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+h1 { margin: 0; font-size: 14px; color: #ff9e00; letter-spacing: 0.04em; }
+h2 { margin: 10px 0 6px; font-size: 11px; text-transform: uppercase; color: #94a3b8; }
+.card h2:first-child { margin-top: 0; }
+.tabs { display: flex; gap: 4px; margin-bottom: 8px; }
+.tab { flex: 1; background: #111822; border: 1px solid #1f2e3d; color: #94a3b8; padding: 5px; font-weight: 600; }
+.tab.active { border-color: #ff9e00; color: #ff9e00; }
+.badge {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 10px;
+  background: #1f2e3d;
+  color: #cbd5e1;
+}
+.badge.ok { background: #064e3b; color: #6ee7b7; }
+.badge.warn { background: #78350f; color: #fcd34d; }
+.badge.err { background: #7f1d1d; color: #fca5a5; }
+.card {
+  background: #111822;
+  border: 1px solid #1f2e3d;
+  border-radius: 6px;
+  padding: 10px;
+  margin-bottom: 8px;
+}
+.row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.kv { margin-bottom: 4px; color: #cbd5e1; word-break: break-word; }
+.origin { font-family: ui-monospace, monospace; font-size: 11px; word-break: break-all; }
+.radios { display: grid; gap: 6px; }
+.warn-box {
+  background: #422006;
+  border: 1px solid #a16207;
+  color: #fde68a;
+  padding: 8px;
+  border-radius: 4px;
+  margin-top: 8px;
+  font-size: 11px;
+}
+.err-box {
+  background: #450a0a;
+  border: 1px solid #b91c1c;
+  color: #fecaca;
+  padding: 8px;
+  border-radius: 4px;
+  margin-top: 8px;
+  font-size: 11px;
+}
+.preview {
+  background: #05080c;
+  border: 1px solid #1f2e3d;
+  padding: 8px;
+  border-radius: 4px;
+  max-height: 160px;
+  overflow: auto;
+  white-space: pre-wrap;
+  font-size: 11px;
+}
+button {
+  cursor: pointer;
+  border: 1px solid #33485d;
+  background: #1e293b;
+  color: #e2e8f0;
+  padding: 4px 8px;
+  border-radius: 4px;
+  font-size: 11px;
+}
+button:disabled { opacity: 0.45; cursor: not-allowed; }
+button.primary { background: #ff9e00; border-color: #ff9e00; color: #05080c; font-weight: 700; }
+button.danger { border-color: #7f1d1d; color: #fca5a5; }
+ul { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; }
+.file-list { gap: 3px; }
+.empty { color: #64748b; }

@@ -1,0 +1,7 @@
+{
+  "main": "../../packages/native-host/dist/standalone/agentlink-host.cjs",
+  "output": "agentlink-host.blob",
+  "disableExperimentalSEAWarning": true,
+  "useSnapshot": false,
+  "useCodeCache": false
+}

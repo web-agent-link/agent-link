@@ -1,0 +1,34 @@
+{
+  "name": "@web-agent-link/protocol",
+  "version": "0.1.0",
+  "description": "Canonical v1 wire protocol types, runtime guards, and JSON Schemas for AgentLink.",
+  "license": "MIT",
+  "type": "module",
+  "keywords": ["agentlink", "mcp", "skills", "native-messaging", "protocol"],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/web-agent-link/agent-link.git",
+    "directory": "packages/protocol"
+  },
+  "homepage": "https://github.com/web-agent-link/agent-link#readme",
+  "bugs": {
+    "url": "https://github.com/web-agent-link/agent-link/issues"
+  },
+  "files": ["dist/src", "README.md", "LICENSE"],
+  "main": "./dist/src/index.js",
+  "types": "./dist/src/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/src/index.d.ts",
+      "import": "./dist/src/index.js"
+    }
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node --test dist/test/*.test.js"
+  }
+}

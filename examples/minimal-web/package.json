@@ -1,0 +1,12 @@
+{
+  "name": "@web-agent-link/minimal-web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@web-agent-link/client": "0.1.0"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs"
+  }
+}

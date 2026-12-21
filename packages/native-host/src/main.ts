@@ -1,0 +1,90 @@
+#!/usr/bin/env node
+import { NativeFrameDecoder, writeNativeMessage } from './protocol.js';
+import { HOST_VERSION, NativeHostRouter } from './router.js';
+import { RotatingLogger } from './logger.js';
+import { sweepStaleSessionDirs } from './sessions.js';
+import { formatDoctorReport, runDoctorReport } from './doctor.js';
+
+async function main(): Promise<void> {
+  const args = process.argv.slice(2);
+
+  if (args.includes('--doctor')) {
+    const report = await runDoctorReport(HOST_VERSION);
+    if (args.includes('--json')) {
+      process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+    } else {
+      process.stdout.write(`${formatDoctorReport(report)}\n`);
+    }
+    process.exit(0);
+  }
+
+  // All diagnostics go strictly to stderr / rotating log — stdout carries binary length-prefixed JSON only.
+  const logger = new RotatingLogger();
+
+  try {
+    const sweep = sweepStaleSessionDirs();
+    if (sweep.removedDirs.length > 0) {
+      logger.info(`swept ${sweep.removedDirs.length} stale session dir(s), pruned ${sweep.prunedLockEntries} lock entry(s)`);
+    }
+  } catch (err) {
+    logger.warn(`stale session sweep failed: ${err instanceof Error ? err.message : String(err)}`);
+  }
+
+  const router = new NativeHostRouter({
+    send(id, message) {
+      writeNativeMessage(process.stdout, id, message);
+    },
+  });
+
+  const decoder = new NativeFrameDecoder();
+  const idleExitMs = Number(process.env.AGENTLINK_IDLE_EXIT_MS ?? '0');
+  let idleTimer: ReturnType<typeof setTimeout> | null = null;
+
+  function resetIdleTimer(): void {
+    if (idleTimer) clearTimeout(idleTimer);
+    if (idleExitMs <= 0) return;
+    idleTimer = setTimeout(() => {
+      if (router.activeRunCount === 0) {
+        logger.info(`idle exit after ${idleExitMs}ms`);
+        process.exit(0);
+      }
+      resetIdleTimer();
+    }, idleExitMs);
+    idleTimer.unref();
+  }
+
+  resetIdleTimer();
+
+  process.stdin.on('data', (chunk: Buffer) => {
+    resetIdleTimer();
+    try {
+      const messages = decoder.push(chunk);
+      for (const msg of messages) {
+        void router.handleMessage(msg).catch((err) => {
+          logger.error(`handler error: ${err instanceof Error ? err.message : String(err)}`);
+        });
+      }
+    } catch (err) {
+      logger.error(`frame decode error: ${err instanceof Error ? err.message : String(err)}`);
+      router.cancelAll();
+      process.exit(1);
+    }
+  });
+
+  process.stdin.on('end', () => {
+    router.cancelAll();
+    process.exit(0);
+  });
+
+  process.on('SIGTERM', () => {
+    router.cancelAll();
+    process.exit(0);
+  });
+
+  process.on('SIGINT', () => {
+    router.cancelAll();
+    process.exit(0);
+  });
+}
+
+void main();

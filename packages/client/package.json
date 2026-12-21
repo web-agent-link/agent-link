@@ -1,0 +1,38 @@
+{
+  "name": "@web-agent-link/client",
+  "version": "0.1.0",
+  "description": "Zero-dependency browser SDK for connecting web apps to local coding agents via AgentLink, with zero-install fallbacks.",
+  "license": "MIT",
+  "type": "module",
+  "keywords": ["agentlink", "sdk", "browser", "mcp", "skills", "coding-agents"],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/web-agent-link/agent-link.git",
+    "directory": "packages/client"
+  },
+  "homepage": "https://github.com/web-agent-link/agent-link#readme",
+  "bugs": {
+    "url": "https://github.com/web-agent-link/agent-link/issues"
+  },
+  "files": ["dist/src", "README.md", "LICENSE"],
+  "main": "./dist/src/index.js",
+  "types": "./dist/src/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/src/index.d.ts",
+      "import": "./dist/src/index.js"
+    }
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "@web-agent-link/protocol": "0.1.0",
+    "@web-agent-link/core-engine": "0.1.0"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node --test dist/test/*.test.js"
+  }
+}
