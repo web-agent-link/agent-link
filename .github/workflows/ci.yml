@@ -24,7 +24,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4 # Pin commit SHAs before production release (see docs/PUBLISHING_PLAN.md)
+        uses: actions/checkout@v7 # Pin commit SHAs before production release (see docs/PUBLISHING_PLAN.md)
 
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
@@ -59,7 +59,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
