@@ -5,7 +5,7 @@
 #define AppName "AgentLink Helper"
 #define AppVersion "0.1.0"
 #define HostName "dev.agentlink.host"
-#define ChromeExtId "REPLACE_WITH_PROD_EXT_ID"
+#define ChromeExtId "dhabblidbcpkkodgmccbhgbfgnclpemd"
 #define FirefoxExtId "agentlink@web-agent-link.github.io"
 
 [Setup]

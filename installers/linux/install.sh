@@ -3,7 +3,7 @@ set -euo pipefail
 
 # Per-user Linux Native Messaging host installer (no sudo, no background daemon).
 HOST_NAME="dev.agentlink.host"
-CHROME_EXT_ID="${AGENTLINK_EXT_ID:-REPLACE_WITH_PROD_EXT_ID}"
+CHROME_EXT_ID="${AGENTLINK_EXT_ID:-dhabblidbcpkkodgmccbhgbfgnclpemd}"
 FIREFOX_EXT_ID="${AGENTLINK_FIREFOX_EXT_ID:-agentlink@web-agent-link.github.io}"
 INSTALL_DIR="$HOME/.local/share/agentlink"
 BIN_PATH="$INSTALL_DIR/agentlink-host"

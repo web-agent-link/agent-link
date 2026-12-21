@@ -28,7 +28,7 @@ npx postject agentlink-host.exe NODE_SEA_BLOB agentlink-host.blob \
 - `winget` manifest / Homebrew tap formula pointing to signed GitHub Release assets.
 
 ## 5. Production Pre-Flight Checklist
-- [ ] Replace `REPLACE_WITH_PROD_EXT_ID` with the final Chrome Web Store / Edge Add-ons extension ID.
+- [x] Replace `REPLACE_WITH_PROD_EXT_ID` with the final Chrome Web Store extension ID (`dhabblidbcpkkodgmccbhgbfgnclpemd`). *(Also add Edge Add-ons ID later if Edge assigns a distinct ID.)*
 - [ ] Code-sign Windows binary & installer (eliminates SmartScreen warning).
 - [ ] Sign & notarize macOS binary & `.pkg`/`.dmg` (eliminates Gatekeeper block).
 - [ ] Verify clean-VM install on Windows and macOS with **no Node.js installed**.

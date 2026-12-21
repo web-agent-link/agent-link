@@ -4,13 +4,120 @@ on:
   push:
     tags:
       - 'v*'
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+env:
+  PROD_CHROME_EXT_ID: dhabblidbcpkkodgmccbhgbfgnclpemd
+
 jobs:
+  build-native-hosts:
+    name: Build Standalone Host (${{ matrix.label }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            label: windows-x64
+            ext: .exe
+          - os: macos-latest
+            label: macos-arm64
+            ext: ''
+          - os: ubuntu-latest
+            label: linux-x64
+            ext: ''
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install & bundle standalone native host
+        run: |
+          npm ci
+          npm run build -w @web-agent-link/protocol
+          npm run build -w @web-agent-link/core-engine
+          npm run build -w @web-agent-link/native-host
+          npm run bundle:standalone -w @web-agent-link/native-host
+
+      - name: Build Windows SEA executable and Inno Setup installer
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path release-bin -Force | Out-Null
+          Push-Location installers/windows
+          node --experimental-sea-config sea-config.json
+          Copy-Item (node -p "process.execPath") agentlink-host.exe
+          npx --yes postject agentlink-host.exe NODE_SEA_BLOB agentlink-host.blob `
+            --sentinel-fuse NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2
+          choco install innosetup -y --no-progress
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /DChromeExtId=$env:PROD_CHROME_EXT_ID agentlink.iss
+          Copy-Item Output\AgentLink-Setup-x64.exe ..\..\release-bin\AgentLink-Setup-x64.exe
+          Copy-Item agentlink-host.exe ..\..\release-bin\agentlink-host-windows-x64.exe
+          Pop-Location
+
+      - name: Build macOS SEA binary and archive
+        if: matrix.os == 'macos-latest'
+        run: |
+          mkdir -p release-bin stage-macos
+          cat > sea-config.json <<'EOF'
+          {
+            "main": "packages/native-host/dist/standalone/agentlink-host.cjs",
+            "output": "agentlink-host.blob",
+            "disableExperimentalSEAWarning": true,
+            "useSnapshot": false,
+            "useCodeCache": false
+          }
+          EOF
+          node --experimental-sea-config sea-config.json
+          cp "$(node -p process.execPath)" stage-macos/agentlink-host
+          codesign --remove-signature stage-macos/agentlink-host
+          npx --yes postject stage-macos/agentlink-host NODE_SEA_BLOB agentlink-host.blob \
+            --sentinel-fuse NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2 \
+            --macho-segment-name NODE_SEA
+          codesign --sign - stage-macos/agentlink-host
+          cp installers/macos/install.sh installers/macos/uninstall.sh stage-macos/
+          chmod +x stage-macos/agentlink-host stage-macos/install.sh stage-macos/uninstall.sh
+          tar -czf release-bin/AgentLink-macOS-arm64.tar.gz -C stage-macos .
+
+      - name: Build Linux SEA binary and archive
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          mkdir -p release-bin stage-linux
+          cat > sea-config.json <<'EOF'
+          {
+            "main": "packages/native-host/dist/standalone/agentlink-host.cjs",
+            "output": "agentlink-host.blob",
+            "disableExperimentalSEAWarning": true,
+            "useSnapshot": false,
+            "useCodeCache": false
+          }
+          EOF
+          node --experimental-sea-config sea-config.json
+          cp "$(node -p process.execPath)" stage-linux/agentlink-host
+          npx --yes postject stage-linux/agentlink-host NODE_SEA_BLOB agentlink-host.blob \
+            --sentinel-fuse NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2
+          cp installers/linux/install.sh installers/linux/uninstall.sh stage-linux/
+          chmod +x stage-linux/agentlink-host stage-linux/install.sh stage-linux/uninstall.sh
+          tar -czf release-bin/AgentLink-linux-x64.tar.gz -C stage-linux .
+
+      - name: Upload OS release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: host-${{ matrix.label }}
+          path: release-bin/*
+
   build-artifacts:
-    name: Build Release Artifacts & Checksums
+    name: Assemble Release Assets, Checksums & Attestations
+    needs: build-native-hosts
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -33,9 +140,14 @@ jobs:
           npm run validate
           npm run bundle:standalone -w @web-agent-link/native-host
 
+      - name: Download native host artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
       - name: Package extension zips and Mozilla source archive
         run: |
-          mkdir -p release-assets
           (cd packages/extension/dist/chrome && zip -r ../../../../release-assets/agentlink-extension-chrome.zip .)
           (cd packages/extension/dist/firefox && zip -r ../../../../release-assets/agentlink-extension-firefox.zip .)
           cp packages/native-host/dist/standalone/agentlink-host.cjs release-assets/agentlink-host.cjs
@@ -47,7 +159,8 @@ jobs:
         with:
           subject-path: 'release-assets/*'
 
-      - name: Create GitHub Release (draft for review before signing installers)
+      - name: Create GitHub Release (draft for review before publishing)
+        if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           draft: true
@@ -58,7 +171,7 @@ jobs:
     name: Publish @web-agent-link/* to npm (OIDC + Provenance)
     needs: build-artifacts
     runs-on: ubuntu-latest
-    if: vars.ENABLE_NPM_PUBLISH == 'true'
+    if: startsWith(github.ref, 'refs/tags/v') && vars.ENABLE_NPM_PUBLISH == 'true'
     permissions:
       contents: read
       id-token: write

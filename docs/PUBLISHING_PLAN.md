@@ -156,26 +156,16 @@ Step-by-step release plan to take AgentLink from a validated local monorepo to:
 *(Note: Build Chrome + Edge zip once from `dist/chrome/` and Firefox zip from `dist/firefox/`. You will get the **final production extension IDs** on initial draft submission — paste them into GitHub repo variables and re-run Phase P5 installer build once so `allowed_origins` match 100%!)*
 
 ### 1. Chrome Web Store
-- [ ] Register Chrome Web Store Developer account (one-time \$5 fee, verify email & developer identity).
-- [ ] Prepare store assets:
-  - `128×128` icon (PNG, clean brand mark)
-  - 2–5 screenshots (`1280×800`) showing: Status/Agents popup, Review Skill card, Review MCP card, Consent prompt
-  - Small promo tile (`440×280`)
-- [ ] Upload zipped `packages/extension/dist/chrome/`.
-- [ ] Fill out **Privacy Practices** tab using [STORE_LISTING.md](../packages/extension/STORE_LISTING.md) + link hosted `PRIVACY.md`.
-- [ ] Add concise **Reviewer Instructions** (explain zero-daemon Native Messaging, minimal permissions, default-deny origin approval, include short demo video if requested).
-- [ ] Record the assigned **32-char Production Extension ID** → update `PROD_CHROME_EXT_ID` & rebuild installers!
+- [x] Registered Chrome Web Store Developer account and verified contact email.
+- [x] Generated exact 24-bit RGB store icon (`128×128`), 3 screenshots (`1280×800`), and small promo tile (`440×280`).
+- [x] Submitted `agentlink-extension-chrome.zip` with single-purpose description, permission justifications, Privacy Policy URL, and data-usage certification (**status: under review**).
+- [x] Locked **Chrome Production Extension ID:** **`dhabblidbcpkkodgmccbhgbfgnclpemd`** across `installers/` and `.github/workflows/release.yml`!
 
-### 2. Microsoft Edge Add-ons
-- [ ] Register Microsoft Partner Center developer account (free).
-- [ ] Upload the same `dist/chrome/` zip (note: Edge assigns its own store ID unless configured — **add `PROD_EDGE_EXT_ID` to `allowed_origins` alongside Chrome's ID!**).
-- [ ] Fill in privacy policy URL + reviewer notes from `STORE_LISTING.md`.
+### 2. Microsoft Edge Add-ons *(Optional Next)*
+- [ ] Register Microsoft Partner Center developer account (free) and upload `agentlink-extension-chrome.zip` (add Edge ID if distinct).
 
-### 3. Firefox Add-ons (AMO)
-- [ ] Register Mozilla AMO account (free).
-- [ ] Upload `packages/extension/dist/firefox/` zip.
-- [ ] **Required by Mozilla for bundled JS:** upload a clean source-code zip (no `node_modules/` / `dist/`) plus exact reproducible build instructions (`npm ci && npm run build -w @web-agent-link/protocol && npm run build -w @web-agent-link/core-engine && npm run build -w @web-agent-link/extension`).
-- [ ] Confirm `browser_specific_settings.gecko.id` matches `PROD_FIREFOX_EXT_ID` in `allowed_extensions`.
+### 3. Firefox Add-ons (AMO) *(Deferred)*
+- [ ] Deferred for now per plan; `agentlink-extension-firefox.zip` and `agentlink-source.zip` are ready whenever needed.
 
 ### 4. Safari *(Optional Follow-On)*
 - [ ] Wrap `dist/chrome/` + signed `agentlink-host` inside a signed macOS Xcode Safari Web Extension app container with matching entitlements; submit to Mac App Store or distribute via notarized DMG.
