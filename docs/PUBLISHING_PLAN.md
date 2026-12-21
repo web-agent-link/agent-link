@@ -88,12 +88,12 @@ Step-by-step release plan to take AgentLink from a validated local monorepo to:
 
 ---
 
-## Phase P4 — Publish npm Packages Securely (`@web-agent-link/*`)
+## Phase P4 — Publish npm Packages Securely (`@web-agent-link/*`) *(Local Pre-Publish Checks Passed; Registry Publish Ready)*
 
 ### Best-Practice Auth (No Long-Lived Secrets)
-- [ ] Use **npm Trusted Publishing (OIDC)** from GitHub Actions instead of storing a long-lived `NPM_TOKEN`.
+- [ ] Use **npm Trusted Publishing (OIDC)** from GitHub Actions instead of storing a long-lived `NPM_TOKEN` *(workflow already configured in `.github/workflows/release.yml`, gated behind `vars.ENABLE_NPM_PUBLISH == 'true'`)*.
 - [ ] Publish with **`--provenance`** so every npm tarball links cryptographically back to its exact GitHub commit & build workflow.
-- [ ] Require **2FA** on your npm account and org maintainers.
+- [ ] Confirm **2FA** is enabled on your npm account (`web-agent-link` org).
 
 ### Publish Order (Strict Dependency Graph)
 1. `@web-agent-link/protocol`
@@ -103,11 +103,12 @@ Step-by-step release plan to take AgentLink from a validated local monorepo to:
 5. `@web-agent-link/native-host` *(developer convenience / optional)*
 
 ### Pre-Publish Verification
-- [ ] Confirm `npm pack --dry-run` for each package contains **zero** tests, source maps with local paths (optional), or dev scripts.
-- [ ] Confirm `exports`, `main`, `types`, and `"sideEffects": false` (where applicable) resolve properly.
-- [ ] **Dry-run install check:** In an empty temp folder outside the repo, install the published `@web-agent-link/client` from npm and verify TypeScript imports + bundler build work cleanly.
+- [x] Confirmed `npm pack --dry-run` for all 4 publishable packages contains **zero** tests, secrets, or temp files (includes `README.md` + `dist/src` + types).
+- [x] Confirmed `exports`, `main`, `types`, `bin`, and `"sideEffects": false` (on `protocol`, `core-engine`, `client`).
+- [x] **Isolated tarball install check passed:** installed all 4 `.tgz` files into a clean temp folder outside the repo, verified ESM imports (`protocol`, `core-engine`, `client`, `native-host`), ZIP builder, and `npx agentlink-host --doctor --json`.
+- [ ] After publishing to npmjs.com, run a clean install check from the live registry (`npm install @web-agent-link/client`) and confirm the **Provenance Verified** badge.
 
-**Gate P4:** Packages visible on npmjs.com with **Provenance Verified** badge and clean external install test passing.
+**Gate P4:** [x] All local tarball/export/install checks passed. *(Ready for your first `npm login` + publish or OIDC setup.)*
 
 ---
 

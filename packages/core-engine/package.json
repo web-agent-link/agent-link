@@ -4,6 +4,7 @@
   "description": "Browser- and Node-safe SKILL.md validator, SHA-256 tree hasher, Ed25519 verifier, safety scanner, and 5-agent MCP config compiler.",
   "license": "MIT",
   "type": "module",
+  "sideEffects": false,
   "keywords": ["agentlink", "skill-md", "mcp", "ed25519", "validation"],
   "repository": {
     "type": "git",

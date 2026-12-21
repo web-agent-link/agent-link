@@ -4,6 +4,7 @@
   "description": "Canonical v1 wire protocol types, runtime guards, and JSON Schemas for AgentLink.",
   "license": "MIT",
   "type": "module",
+  "sideEffects": false,
   "keywords": ["agentlink", "mcp", "skills", "native-messaging", "protocol"],
   "repository": {
     "type": "git",

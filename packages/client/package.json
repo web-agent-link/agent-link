@@ -4,6 +4,7 @@
   "description": "Zero-dependency browser SDK for connecting web apps to local coding agents via AgentLink, with zero-install fallbacks.",
   "license": "MIT",
   "type": "module",
+  "sideEffects": false,
   "keywords": ["agentlink", "sdk", "browser", "mcp", "skills", "coding-agents"],
   "repository": {
     "type": "git",
