@@ -8,7 +8,7 @@
   "keywords": ["agentlink", "sdk", "browser", "mcp", "skills", "coding-agents"],
   "repository": {
     "type": "git",
-    "url": "https://github.com/web-agent-link/agent-link.git",
+    "url": "git+https://github.com/web-agent-link/agent-link.git",
     "directory": "packages/client"
   },
   "homepage": "https://github.com/web-agent-link/agent-link#readme",

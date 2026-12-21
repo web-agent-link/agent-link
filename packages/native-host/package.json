@@ -7,7 +7,7 @@
   "keywords": ["agentlink", "native-messaging", "mcp", "skills", "cli"],
   "repository": {
     "type": "git",
-    "url": "https://github.com/web-agent-link/agent-link.git",
+    "url": "git+https://github.com/web-agent-link/agent-link.git",
     "directory": "packages/native-host"
   },
   "homepage": "https://github.com/web-agent-link/agent-link#readme",

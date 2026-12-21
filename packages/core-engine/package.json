@@ -8,7 +8,7 @@
   "keywords": ["agentlink", "skill-md", "mcp", "ed25519", "validation"],
   "repository": {
     "type": "git",
-    "url": "https://github.com/web-agent-link/agent-link.git",
+    "url": "git+https://github.com/web-agent-link/agent-link.git",
     "directory": "packages/core-engine"
   },
   "homepage": "https://github.com/web-agent-link/agent-link#readme",
