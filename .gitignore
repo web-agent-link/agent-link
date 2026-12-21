@@ -3,6 +3,7 @@ dist/
 dist-test/
 target/
 pkg/
+release-assets/
 *.log
 *.tsbuildinfo
 *.blob
