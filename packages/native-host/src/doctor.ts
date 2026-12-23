@@ -6,6 +6,7 @@ import { NATIVE_HOST_NAME, PROTOCOL_VERSION, type AgentInfo } from '@web-agent-l
 import { createBuiltinAdapters, createCustomAdapters } from './runtime/adapters.js';
 import { LockfileStore, loadHostConfig, resolveAgentlinkHome } from './security.js';
 import { SessionStore } from './sessions.js';
+import { createDefaultKeyProtector } from './keystore.js';
 
 export interface BrowserManifestStatus {
   browser: string;
@@ -31,6 +32,10 @@ export interface DoctorReport {
     mcpNames: string[];
   };
   sessionCount: number;
+  keystore: {
+    backend: string;
+    available: boolean;
+  };
 }
 
 function checkBrowserManifests(): BrowserManifestStatus[] {
@@ -106,6 +111,7 @@ export async function runDoctorReport(
 
   const lock = new LockfileStore(agentlinkHome).read();
   const sessions = new SessionStore(agentlinkHome).list();
+  const keyProtector = createDefaultKeyProtector();
   const workspaces = config.allowedWorkspaces.map((p) => ({
     path: p,
     exists: fs.existsSync(p),
@@ -128,6 +134,10 @@ export async function runDoctorReport(
       mcpNames: lock.mcp.map((m) => m.name),
     },
     sessionCount: sessions.length,
+    keystore: {
+      backend: keyProtector.backend,
+      available: keyProtector.available(),
+    },
   };
 }
 
@@ -152,6 +162,7 @@ export function formatDoctorReport(report: DoctorReport): string {
     '',
     `Managed Skills: ${report.lockfile.managedSkills} | Managed MCP: ${report.lockfile.managedMcpServers}${report.lockfile.mcpNames.length ? ` [${report.lockfile.mcpNames.join(', ')}]` : ''}`,
     `Persisted Sessions: ${report.sessionCount}`,
+    `Vault Keystore: ${report.keystore.backend} (${report.keystore.available ? 'available' : 'unavailable'})`,
   ];
   return lines.join('\n');
 }

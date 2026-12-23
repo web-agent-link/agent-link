@@ -70,26 +70,26 @@ chrome.runtime.sendMessage({ type: 'review.get', id: reviewId }, (resp) => {
   contentBox.appendChild(digestEl);
 
   if (d.errors.length) {
-    const errBox = el('div', 'err-box');
+    const errBox = el('div', 'err-box alert-stack');
     errBox.appendChild(el('strong', undefined, 'Validation Errors:'));
     for (const err of d.errors) {
-      errBox.appendChild(el('div', undefined, `• ${err}`));
+      errBox.appendChild(el('div', 'alert-detail', `• ${err}`));
     }
     contentBox.appendChild(errBox);
     approveBtn.disabled = true;
   }
 
   if (d.findings.length) {
-    const warnBox = el('div', 'warn-box');
+    const warnBox = el('div', 'warn-box alert-stack');
     warnBox.appendChild(el('strong', undefined, 'Safety Findings:'));
     for (const f of d.findings) {
-      warnBox.appendChild(el('div', undefined, `[${f.severity.toUpperCase()}] ${f.file ? `${f.file}: ` : ''}${f.reason}`));
+      warnBox.appendChild(el('div', 'alert-detail', `[${f.severity.toUpperCase()}] ${f.file ? `${f.file}: ` : ''}${f.reason}`));
     }
     contentBox.appendChild(warnBox);
   }
 
   if (d.hasScripts) {
-    scriptOpt.style.display = 'block';
+    scriptOpt.hidden = false;
   }
 
   contentBox.appendChild(el('h2', undefined, `Files (${d.files.length})`));
@@ -101,7 +101,6 @@ chrome.runtime.sendMessage({ type: 'review.get', id: reviewId }, (resp) => {
 
   if (d.skillMdPreview) {
     const details = document.createElement('details');
-    details.style.marginTop = '8px';
     details.appendChild(el('summary', undefined, 'Preview SKILL.md'));
     details.appendChild(el('pre', 'preview', d.skillMdPreview));
     contentBox.appendChild(details);

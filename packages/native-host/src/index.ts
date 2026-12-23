@@ -17,3 +17,13 @@ export { runDoctorReport, formatDoctorReport } from './doctor.js';
 export { spawnSafeProcess, killProcessTree } from './process.js';
 export { unwrapWindowsShim, resolveAgentExecutable } from './runtime/resolve-bin.js';
 export { createBuiltinAdapters, createCustomAdapters } from './runtime/adapters.js';
+export {
+  KeystoreError,
+  DEK_BYTE_LENGTH,
+  createDefaultKeyProtector,
+  decodeDekBase64,
+  decodeWrappedKeyBase64,
+  normalizeVaultOrigin,
+  vaultLabelForOrigin,
+  type KeyProtector,
+} from './keystore.js';

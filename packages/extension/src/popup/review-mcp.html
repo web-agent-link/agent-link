@@ -5,30 +5,46 @@
     <title>AgentLink — Review MCP Server</title>
     <link rel="stylesheet" href="popup.css" />
   </head>
-  <body style="width:auto;padding:14px;">
+  <body class="review-page">
     <header>
-      <h1>Review MCP Server</h1>
+      <div class="brand-group">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <h1>Review MCP Server</h1>
+      </div>
       <span id="agent-badge" class="badge"></span>
     </header>
+
     <div id="content" class="card">Loading…</div>
-    <div class="card">
+
+    <section class="card">
       <h2>Registration Scope</h2>
       <div class="radios">
-        <label><input type="radio" name="scope" value="session" checked /> Allow for this session (recommended)</label>
-        <label><input type="radio" name="scope" value="project" /> Install in project config</label>
-        <label><input type="radio" name="scope" value="global" /> Install permanently (global)</label>
-      </div>
-      <div id="stdio-opt" style="display:none;margin-top:10px;">
-        <label class="err-box" style="display:block;">
-          <input type="checkbox" id="allow-stdio" />
-          I trust and explicitly approve running this local <strong>stdio</strong> command
+        <label class="radio-option">
+          <input type="radio" name="scope" value="session" checked />
+          <span>Allow for this session (recommended)</span>
+        </label>
+        <label class="radio-option">
+          <input type="radio" name="scope" value="project" />
+          <span>Install in project config</span>
+        </label>
+        <label class="radio-option">
+          <input type="radio" name="scope" value="global" />
+          <span>Install permanently (global)</span>
         </label>
       </div>
+      <div id="stdio-opt" hidden>
+        <label class="err-box opt-in-label">
+          <input type="checkbox" id="allow-stdio" />
+          <span>I trust and explicitly approve running this local <strong>stdio</strong> command</span>
+        </label>
+      </div>
+    </section>
+
+    <div class="actions-row">
+      <button id="deny" type="button" class="outlined">Deny</button>
+      <button id="approve" type="button" class="primary">Approve</button>
     </div>
-    <div class="row" style="justify-content:flex-end;margin-top:8px;">
-      <button id="deny">Deny</button>
-      <button id="approve" class="primary">Approve</button>
-    </div>
+
     <script type="module" src="review-mcp.js"></script>
   </body>
 </html>

@@ -8,6 +8,15 @@ import {
   resolveAgentExecutable,
   type ResolvedExecutable,
 } from './resolve-bin.js';
+import { buildClaudeArgs, createClaudeStreamParser } from './claude.js';
+import { buildCodexArgs, createCodexStreamParser } from './codex.js';
+import { buildCopilotArgs, createCopilotStreamParser } from './copilot.js';
+import { buildGeminiArgs, createGeminiStreamParser } from './gemini.js';
+import { buildAgyArgs, createAgyStreamParser } from './agy.js';
+import { buildCursorArgs, createCursorStreamParser } from './cursor.js';
+import { buildKiroArgs, createKiroStreamParser } from './kiro.js';
+import { buildGrokArgs, createGrokStreamParser } from './grok.js';
+import { buildOpenCodeArgs, createOpenCodeStreamParser } from './opencode.js';
 import type {
   AgentAdapter,
   BuiltCommand,
@@ -21,110 +30,6 @@ function createPlainTextParser(emit: (event: AgentStreamEvent) => void): LineStr
   return {
     pushStdoutLine(line: string) {
       emit({ type: 'delta', text: `${line}\n` });
-    },
-    pushStderrLine(line: string) {
-      if (line.trim()) emit({ type: 'stderr', text: `${line}\n` });
-    },
-  };
-}
-
-function createJsonLineParser(
-  emit: (event: AgentStreamEvent) => void,
-  sessionId: string,
-  agentId: 'claude' | 'codex' | 'copilot',
-): LineStreamParser {
-  return {
-    pushStdoutLine(line: string) {
-      const trimmed = line.trim();
-      if (!trimmed) return;
-      if (!trimmed.startsWith('{')) {
-        emit({ type: 'delta', text: `${line}\n` });
-        return;
-      }
-
-      try {
-        const obj = JSON.parse(trimmed) as Record<string, unknown>;
-
-        if (agentId === 'claude') {
-          if (typeof obj.session_id === 'string') {
-            emit({ type: 'session', sessionId, agentSessionId: obj.session_id });
-          }
-          if (obj.type === 'assistant' && typeof obj.message === 'object' && obj.message !== null) {
-            const msg = obj.message as { content?: Array<Record<string, unknown>> };
-            for (const block of msg.content ?? []) {
-              if (block.type === 'text' && typeof block.text === 'string') {
-                emit({ type: 'delta', text: block.text });
-              } else if (block.type === 'tool_use' && typeof block.name === 'string') {
-                emit({ type: 'tool_use', name: block.name });
-              }
-            }
-            return;
-          }
-          if (obj.type === 'stream_event' && typeof obj.event === 'object' && obj.event !== null) {
-            const ev = obj.event as { delta?: { type?: string; text?: string } };
-            if (ev.delta?.type === 'text_delta' && typeof ev.delta.text === 'string') {
-              emit({ type: 'delta', text: ev.delta.text });
-            }
-            return;
-          }
-          if (obj.type === 'result' && typeof obj.result === 'string') {
-            // Avoid duplicating streamed deltas when result just summarizes them; emit only if non-empty final summary.
-            return;
-          }
-          return;
-        }
-
-        if (agentId === 'codex') {
-          if (typeof obj.thread_id === 'string') {
-            emit({ type: 'session', sessionId, agentSessionId: obj.thread_id });
-          }
-          const item = obj.item as Record<string, unknown> | undefined;
-          if (obj.type === 'item.completed' && item) {
-            if (item.type === 'agent_message' && typeof item.text === 'string') {
-              emit({ type: 'delta', text: `${item.text}\n` });
-            } else if (item.type === 'command_execution') {
-              emit({
-                type: 'tool_result',
-                name: 'shell',
-                ok: item.exit_code === 0,
-                summary: typeof item.command === 'string' ? item.command : undefined,
-              });
-            }
-            return;
-          }
-          if (obj.type === 'item.started' && item?.type === 'command_execution') {
-            emit({
-              type: 'tool_use',
-              name: 'shell',
-              summary: typeof item.command === 'string' ? item.command : undefined,
-            });
-            return;
-          }
-          return;
-        }
-
-        if (agentId === 'copilot') {
-          if (typeof obj.sessionId === 'string') {
-            emit({ type: 'session', sessionId, agentSessionId: obj.sessionId });
-          }
-          const data = obj.data as Record<string, unknown> | undefined;
-          if (obj.type === 'assistant.message_delta' && typeof data?.deltaContent === 'string') {
-            emit({ type: 'delta', text: data.deltaContent });
-            return;
-          }
-          if (obj.type === 'assistant.message' && typeof data?.content === 'string') {
-            emit({ type: 'delta', text: data.content });
-            return;
-          }
-          if (typeof obj.text === 'string') {
-            emit({ type: 'delta', text: obj.text });
-            return;
-          }
-          return;
-        }
-      } catch {
-        emit({ type: 'delta', text: `${line}\n` });
-      }
     },
     pushStderrLine(line: string) {
       if (line.trim()) emit({ type: 'stderr', text: `${line}\n` });
@@ -175,26 +80,8 @@ export function createBuiltinAdapters(): AgentAdapter[] {
     label: 'Claude Code',
     command: 'claude',
     capabilities: { acp: false, skills: true, mcp: true, resume: true, streamingJson: true },
-    buildArgs(req) {
-      const perm =
-        req.permissionMode === 'workspace-write'
-          ? 'acceptEdits'
-          : req.permissionMode === 'default'
-            ? 'manual'
-            : 'plan';
-      const args = [
-        '-p',
-        '--output-format', 'stream-json',
-        '--verbose',
-        '--include-partial-messages',
-        '--permission-mode', perm,
-      ];
-      if (req.model) args.push('--model', req.model);
-      if (req.agentSessionId) args.push('--resume', req.agentSessionId);
-      args.push(req.prompt);
-      return { args };
-    },
-    parser: (emit, sessionId) => createJsonLineParser(emit, sessionId, 'claude'),
+    buildArgs: buildClaudeArgs,
+    parser: createClaudeStreamParser,
   });
 
   const codex = makeCliAdapter({
@@ -202,16 +89,8 @@ export function createBuiltinAdapters(): AgentAdapter[] {
     label: 'OpenAI Codex',
     command: 'codex',
     capabilities: { acp: false, skills: true, mcp: true, resume: true, streamingJson: true },
-    buildArgs(req) {
-      const sandbox = req.permissionMode === 'workspace-write' ? 'workspace-write' : 'read-only';
-      const args = req.agentSessionId
-        ? ['exec', 'resume', req.agentSessionId, '--json', '--skip-git-repo-check']
-        : ['exec', '--json', '-s', sandbox, '-C', req.cwd, '--skip-git-repo-check'];
-      if (req.model) args.push('-m', req.model);
-      args.push(req.prompt);
-      return { args };
-    },
-    parser: (emit, sessionId) => createJsonLineParser(emit, sessionId, 'codex'),
+    buildArgs: buildCodexArgs,
+    parser: createCodexStreamParser,
   });
 
   const copilot = makeCliAdapter({
@@ -219,45 +98,65 @@ export function createBuiltinAdapters(): AgentAdapter[] {
     label: 'GitHub Copilot CLI',
     command: 'copilot',
     capabilities: { acp: true, skills: true, mcp: true, resume: true, streamingJson: true },
-    buildArgs(req) {
-      const args = ['-p', req.prompt, '--output-format', 'json'];
-      if (req.model) args.push('--model', req.model);
-      if (req.agentSessionId) args.push(`--resume=${req.agentSessionId}`);
-      return { args };
-    },
-    parser: (emit, sessionId) => createJsonLineParser(emit, sessionId, 'copilot'),
+    buildArgs: buildCopilotArgs,
+    parser: createCopilotStreamParser,
   });
 
   const gemini = makeCliAdapter({
     id: 'gemini',
     label: 'Gemini CLI',
     command: 'gemini',
-    capabilities: { acp: true, skills: true, mcp: true, resume: false, streamingJson: false },
-    buildArgs(req) {
-      const args = ['-p', req.prompt];
-      if (req.permissionMode === 'read-only') args.push('-s');
-      if (req.model) args.push('-m', req.model);
-      return { args };
-    },
-    parser: (emit) => createPlainTextParser(emit),
+    capabilities: { acp: true, skills: true, mcp: true, resume: false, streamingJson: true },
+    buildArgs: buildGeminiArgs,
+    parser: createGeminiStreamParser,
   });
 
   const opencode = makeCliAdapter({
     id: 'opencode',
     label: 'OpenCode',
     command: 'opencode',
-    capabilities: { acp: false, skills: true, mcp: true, resume: true, streamingJson: false },
-    buildArgs(req) {
-      const args = ['run'];
-      if (req.model) args.push('--model', req.model);
-      if (req.agentSessionId) args.push('--session', req.agentSessionId);
-      args.push(req.prompt);
-      return { args };
-    },
-    parser: (emit) => createPlainTextParser(emit),
+    capabilities: { acp: false, skills: true, mcp: true, resume: true, streamingJson: true },
+    buildArgs: buildOpenCodeArgs,
+    parser: createOpenCodeStreamParser,
   });
 
-  return [claude, codex, copilot, gemini, opencode];
+  const agy = makeCliAdapter({
+    id: 'agy',
+    label: 'Google Antigravity CLI',
+    command: 'agy',
+    capabilities: { acp: false, skills: true, mcp: true, resume: false, streamingJson: false },
+    buildArgs: buildAgyArgs,
+    parser: (emit) => createAgyStreamParser(emit),
+  });
+
+  const cursor = makeCliAdapter({
+    id: 'cursor',
+    label: 'Cursor CLI',
+    command: 'cursor-agent',
+    capabilities: { acp: false, skills: false, mcp: true, resume: true, streamingJson: true },
+    buildArgs: buildCursorArgs,
+    parser: createCursorStreamParser,
+  });
+
+  const kiro = makeCliAdapter({
+    id: 'kiro',
+    label: 'Kiro CLI',
+    command: 'kiro-cli',
+    capabilities: { acp: true, skills: false, mcp: true, resume: false, streamingJson: true },
+    buildArgs: buildKiroArgs,
+    parser: (emit) => createKiroStreamParser(emit),
+  });
+
+  const grok = makeCliAdapter({
+    id: 'grok',
+    label: 'Grok Build',
+    command: 'grok',
+    capabilities: { acp: true, skills: true, mcp: true, resume: true, streamingJson: true },
+    buildArgs: buildGrokArgs,
+    parser: createGrokStreamParser,
+  });
+
+  return [claude, codex, copilot, gemini, opencode, agy, cursor, kiro, grok];
 }
 
 export function createCustomAdapters(

@@ -74,11 +74,11 @@ chrome.runtime.sendMessage({ type: 'review.get', id: reviewId }, (resp) => {
   }
   if (review.transport === 'stdio') {
     const cmdText = [review.command ?? '', ...(review.args ?? [])].join(' ');
-    const box = el('div', 'err-box');
+    const box = el('div', 'err-box alert-stack');
     box.appendChild(el('strong', undefined, 'Local Command Execution (stdio):'));
-    box.appendChild(el('div', 'origin', cmdText));
+    box.appendChild(el('div', 'origin alert-detail', cmdText));
     contentBox.appendChild(box);
-    stdioOpt.style.display = 'block';
+    stdioOpt.hidden = false;
     approveBtn.disabled = true;
     allowStdioBox.addEventListener('change', () => {
       approveBtn.disabled = errors.length > 0 || !allowStdioBox.checked;
@@ -109,20 +109,20 @@ chrome.runtime.sendMessage({ type: 'review.get', id: reviewId }, (resp) => {
   }
 
   if (errors.length) {
-    const errBox = el('div', 'err-box');
+    const errBox = el('div', 'err-box alert-stack');
     errBox.appendChild(el('strong', undefined, 'Validation Errors:'));
     for (const err of errors) {
-      errBox.appendChild(el('div', undefined, `• ${err}`));
+      errBox.appendChild(el('div', 'alert-detail', `• ${err}`));
     }
     contentBox.appendChild(errBox);
     approveBtn.disabled = true;
   }
 
   if (review.findings.length) {
-    const warnBox = el('div', 'warn-box');
+    const warnBox = el('div', 'warn-box alert-stack');
     warnBox.appendChild(el('strong', undefined, 'Safety Findings:'));
     for (const f of review.findings) {
-      warnBox.appendChild(el('div', undefined, `[${f.severity.toUpperCase()}] ${f.reason}`));
+      warnBox.appendChild(el('div', 'alert-detail', `[${f.severity.toUpperCase()}] ${f.reason}`));
     }
     contentBox.appendChild(warnBox);
   }

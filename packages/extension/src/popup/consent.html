@@ -5,21 +5,21 @@
     <title>AgentLink — Site Approval</title>
     <link rel="stylesheet" href="popup.css" />
   </head>
-  <body style="width:auto;min-height:100vh;display:grid;place-items:center;">
-    <div class="card" style="width:100%;max-width:380px;">
-      <h1>Allow Local Agent Access?</h1>
-      <p style="color:#cbd5e1;line-height:1.45;">
+  <body class="dialog-page">
+    <main class="dialog-card" role="dialog" aria-labelledby="consent-title">
+      <h1 id="consent-title">Allow Local Agent Access?</h1>
+      <p class="body-text section-gap">
         The following website wants to connect to your locally installed coding agents via AgentLink:
       </p>
-      <div id="origin-box" class="origin" style="padding:8px;background:#05080c;border:1px solid #1f2e3d;border-radius:4px;margin:10px 0;"></div>
-      <p style="color:#94a3b8;font-size:11px;margin:0 0 14px;">
+      <div id="origin-box" class="origin origin-well"></div>
+      <p class="helper-text">
         You can revoke access anytime from the AgentLink toolbar popup.
       </p>
-      <div class="row" style="justify-content:flex-end;">
-        <button id="deny">Deny</button>
-        <button id="allow" class="primary">Allow</button>
+      <div class="actions-row">
+        <button id="deny" type="button" class="outlined">Deny</button>
+        <button id="allow" type="button" class="primary">Allow</button>
       </div>
-    </div>
+    </main>
     <script type="module" src="consent.js"></script>
   </body>
 </html>

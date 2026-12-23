@@ -60,7 +60,7 @@ export interface RedactedMcpReview {
 export interface AuditLogEntry {
   timestamp: string;
   origin: string;
-  action: 'skills.sync' | 'skills.remove' | 'mcp.register' | 'mcp.remove' | 'consent';
+  action: 'skills.sync' | 'skills.remove' | 'mcp.register' | 'mcp.remove' | 'consent' | 'cache.set' | 'cache.delete' | 'cache.clear';
   target: string;
   outcome: 'approved' | 'denied' | 'cancelled' | 'error';
   detail?: string;

@@ -118,3 +118,69 @@ test('BridgeRouter surfaces HOST_MISSING cleanly and revokeOrigin force-closes a
   const revokedMsg = tab.received[1];
   assert.ok(isResponseEnvelope(revokedMsg) && !revokedMsg.ok && revokedMsg.error?.code === 'ORIGIN_DENIED');
 });
+
+test('BridgeRouter blocks internal vault ops from approved web page ports', async () => {
+  let connectCalls = 0;
+  const router = new BridgeRouter({
+    extensionVersion: '0.1.0',
+    getConsents: async () => ({
+      'https://app.example.com': { origin: 'https://app.example.com', approved: true, updatedAt: 1 },
+    }),
+    connectNative: () => {
+      connectCalls += 1;
+      return { postMessage: () => {}, disconnect: () => {} };
+    },
+    getLastHostError: () => null,
+    setLastHostError: () => {},
+  });
+
+  const tab = mockPort('https://app.example.com');
+  router.registerPort(tab.port);
+
+  await router.handlePageMessage(
+    tab.port,
+    makeRequest('v1', 'vault.wrapKey', { origin: 'https://app.example.com', keyBase64: 'AAAA' }),
+  );
+  await router.handlePageMessage(
+    tab.port,
+    makeRequest('v2', 'vault.unwrapKey', { origin: 'https://app.example.com', wrappedKeyBase64: 'BBBB' }),
+  );
+
+  assert.equal(connectCalls, 0);
+  assert.equal(tab.received.length, 2);
+  for (const resp of tab.received) {
+    assert.ok(isResponseEnvelope(resp) && !resp.ok && resp.error?.code === 'ORIGIN_DENIED');
+  }
+});
+
+test('BridgeRouter routes cache ops with verified origin without launching native host', async () => {
+  let connectCalls = 0;
+  const seenOrigins: string[] = [];
+  const router = new BridgeRouter({
+    extensionVersion: '0.1.0',
+    getConsents: async () => ({
+      'https://app.example.com': { origin: 'https://app.example.com', approved: true, updatedAt: 1 },
+    }),
+    connectNative: () => {
+      connectCalls += 1;
+      return { postMessage: () => {}, disconnect: () => {} };
+    },
+    getLastHostError: () => null,
+    setLastHostError: () => {},
+    handleCacheRequest: async (origin, req) => {
+      seenOrigins.push(origin);
+      return makeResponse(req.id, { ok: true, origin });
+    },
+  });
+
+  const tab = mockPort('https://app.example.com');
+  router.registerPort(tab.port);
+  await router.handlePageMessage(
+    tab.port,
+    makeRequest('c1', 'cache.set', { key: 'k', value: 'v', origin: 'https://spoofed.example.com' }),
+  );
+
+  assert.equal(connectCalls, 0);
+  assert.deepEqual(seenOrigins, ['https://app.example.com']);
+  assert.ok(isResponseEnvelope(tab.received[0]) && tab.received[0].ok);
+});

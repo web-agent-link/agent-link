@@ -183,3 +183,43 @@ test('onDisconnect fires when host disconnects mid-request', async () => {
   assert.equal(seenCode, 'DISCONNECTED');
   client.dispose();
 });
+
+test('client.cache forwards get/set/delete/clear requests with secret and ttlMs options', async () => {
+  const seen: Array<{ type: string; payload: unknown }> = [];
+  const client = new AgentLinkClient({
+    transport: createMockTransport((req, emit) => {
+      seen.push({ type: req.type, payload: req.payload });
+      if (req.type === 'cache.set') {
+        emit(makeResponse(req.id, { stored: true, secret: true, expiresAt: 123456 }));
+      } else if (req.type === 'cache.get') {
+        emit(makeResponse(req.id, { found: true, value: { token: 'abc' }, secret: true, expiresAt: 123456 }));
+      } else if (req.type === 'cache.delete') {
+        emit(makeResponse(req.id, { deleted: true }));
+      } else if (req.type === 'cache.clear') {
+        emit(makeResponse(req.id, { cleared: 1 }));
+      }
+    }),
+  });
+
+  const setRes = await client.cache.set('api_ctx', { token: 'abc' }, { secret: true, ttlMs: 86_400_000 });
+  assert.deepEqual(setRes, { stored: true, secret: true, expiresAt: 123456 });
+
+  const getRes = await client.cache.get<{ token: string }>('api_ctx');
+  assert.equal(getRes.found, true);
+  assert.equal(getRes.secret, true);
+  assert.equal(getRes.value?.token, 'abc');
+
+  const delRes = await client.cache.delete('api_ctx');
+  assert.equal(delRes.deleted, true);
+
+  const clrRes = await client.cache.clear();
+  assert.equal(clrRes.cleared, 1);
+
+  assert.deepEqual(seen, [
+    { type: 'cache.set', payload: { key: 'api_ctx', value: { token: 'abc' }, ttlMs: 86_400_000, secret: true } },
+    { type: 'cache.get', payload: { key: 'api_ctx' } },
+    { type: 'cache.delete', payload: { key: 'api_ctx' } },
+    { type: 'cache.clear', payload: undefined },
+  ]);
+  client.dispose();
+});

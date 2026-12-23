@@ -31,8 +31,17 @@ import {
 import { SkillError, SkillManager, type SkillRemoveRequest, type SkillSyncRequest } from './skills.js';
 import { McpError, McpManager, type McpRegisterRequest, type McpRemoveRequest } from './mcp.js';
 import { SessionStore } from './sessions.js';
+import {
+  KeystoreError,
+  createDefaultKeyProtector,
+  decodeDekBase64,
+  decodeWrappedKeyBase64,
+  normalizeVaultOrigin,
+  vaultLabelForOrigin,
+  type KeyProtector,
+} from './keystore.js';
 
-export const HOST_VERSION = '0.1.0';
+export const HOST_VERSION = '0.2.0';
 
 export interface HostRouterOptions {
   config?: HostConfig;
@@ -44,6 +53,7 @@ export interface HostRouterOptions {
   sessionStore?: SessionStore;
   skillManager?: SkillManager;
   mcpManager?: McpManager;
+  keyProtector?: KeyProtector;
   send: (id: string, message: HostOutboundMessage) => void;
   spawnFn?: typeof spawnSafeProcess;
   resolveExecFn?: typeof resolveAgentExecutable;
@@ -56,6 +66,7 @@ export class NativeHostRouter {
   private readonly sessionStore: SessionStore;
   private readonly skillManager: SkillManager;
   private readonly mcpManager: McpManager;
+  private readonly keyProtector: KeyProtector;
   private readonly send: HostRouterOptions['send'];
   private readonly spawnFn: typeof spawnSafeProcess;
   private readonly resolveExecFn: typeof resolveAgentExecutable;
@@ -95,6 +106,7 @@ export class NativeHostRouter {
         config: this.config,
         homeDir: options.homeDir,
       });
+    this.keyProtector = options.keyProtector ?? createDefaultKeyProtector();
     const list = options.adapters ?? [
       ...createBuiltinAdapters(),
       ...createCustomAdapters(this.config.customAgents),
@@ -255,6 +267,14 @@ export class NativeHostRouter {
         });
         return;
 
+      case 'vault.wrapKey':
+        await this.handleVaultWrapKey(id, payload);
+        return;
+
+      case 'vault.unwrapKey':
+        await this.handleVaultUnwrapKey(id, payload);
+        return;
+
       default:
         this.send(id, makeErrorResponse(id, makeError('UNKNOWN_OP', `Unknown operation '${type}'`)));
     }
@@ -335,6 +355,16 @@ export class NativeHostRouter {
       cwd,
       model: req.model,
       permissionMode,
+      allowUnsafeModes: this.config.allowUnsafeModes,
+      claude: req.claude,
+      codex: req.codex,
+      copilot: req.copilot,
+      opencode: req.opencode,
+      gemini: req.gemini,
+      agy: req.agy,
+      cursor: req.cursor,
+      kiro: req.kiro,
+      grok: req.grok,
     });
 
     const emit = (event: AgentStreamEvent) => {
@@ -389,5 +419,59 @@ export class NativeHostRouter {
 
     emit({ type: 'done', exitCode: outcome.exitCode, durationMs, sessionId });
     this.send(id, makeResponse(id, { runId, sessionId, exitCode: outcome.exitCode, durationMs }));
+  }
+
+  private async handleVaultWrapKey(id: string, payload: unknown): Promise<void> {
+    if (!this.keyProtector.available()) {
+      this.send(id, makeErrorResponse(id, makeError('KEYSTORE_UNAVAILABLE', `OS keystore '${this.keyProtector.backend}' is unavailable`)));
+      return;
+    }
+    const req = (payload ?? {}) as { origin?: unknown; keyBase64?: unknown };
+    const normOrigin = normalizeVaultOrigin(req.origin);
+    if (!normOrigin) {
+      this.send(id, makeErrorResponse(id, makeError('ORIGIN_DENIED', 'Invalid or disallowed origin for vault key wrapping')));
+      return;
+    }
+    let keyBytes: Uint8Array | undefined;
+    try {
+      keyBytes = decodeDekBase64(req.keyBase64);
+      const wrapped = await this.keyProtector.protect(keyBytes, vaultLabelForOrigin(normOrigin));
+      this.send(id, makeResponse(id, { wrappedKeyBase64: Buffer.from(wrapped).toString('base64') }));
+    } catch (err) {
+      if (err instanceof KeystoreError) {
+        this.send(id, makeErrorResponse(id, makeError(err.code, err.message)));
+      } else {
+        this.send(id, makeErrorResponse(id, makeError('EXEC_FAILED', err instanceof Error ? err.message : 'Vault wrap failed')));
+      }
+    } finally {
+      keyBytes?.fill(0);
+    }
+  }
+
+  private async handleVaultUnwrapKey(id: string, payload: unknown): Promise<void> {
+    if (!this.keyProtector.available()) {
+      this.send(id, makeErrorResponse(id, makeError('KEYSTORE_UNAVAILABLE', `OS keystore '${this.keyProtector.backend}' is unavailable`)));
+      return;
+    }
+    const req = (payload ?? {}) as { origin?: unknown; wrappedKeyBase64?: unknown };
+    const normOrigin = normalizeVaultOrigin(req.origin);
+    if (!normOrigin) {
+      this.send(id, makeErrorResponse(id, makeError('ORIGIN_DENIED', 'Invalid or disallowed origin for vault key unwrapping')));
+      return;
+    }
+    let unwrapped: Uint8Array | undefined;
+    try {
+      const wrapped = decodeWrappedKeyBase64(req.wrappedKeyBase64);
+      unwrapped = await this.keyProtector.unprotect(wrapped, vaultLabelForOrigin(normOrigin));
+      this.send(id, makeResponse(id, { keyBase64: Buffer.from(unwrapped).toString('base64') }));
+    } catch (err) {
+      if (err instanceof KeystoreError) {
+        this.send(id, makeErrorResponse(id, makeError(err.code, err.message)));
+      } else {
+        this.send(id, makeErrorResponse(id, makeError('EXEC_FAILED', err instanceof Error ? err.message : 'Vault unwrap failed')));
+      }
+    } finally {
+      unwrapped?.fill(0);
+    }
   }
 }

@@ -8,6 +8,7 @@ import {
   type AgentId,
   type AgentInfo,
   type AgentStreamEvent,
+  type CacheGetResult,
   type ChatRequest,
   type CompiledMcpConfig,
   type CoreEngine,
@@ -343,6 +344,30 @@ export class AgentLinkClient {
     return this.call<{ cancelled: boolean; runId: string }>('run.cancel', { runId });
   }
 
+  /**
+   * Origin-isolated, expiring extension cache helpers.
+   * Pass `{ secret: true }` to encrypt values at rest with the OS-backed per-origin DEK.
+   */
+  readonly cache = {
+    get: async <T = unknown>(key: string): Promise<CacheGetResult & { value?: T }> =>
+      this.call<CacheGetResult & { value?: T }>('cache.get', { key }),
+    set: async (
+      key: string,
+      value: unknown,
+      options?: { ttlMs?: number; secret?: boolean },
+    ): Promise<{ stored: boolean; secret: boolean; expiresAt: number }> =>
+      this.call('cache.set', {
+        key,
+        value,
+        ...(options?.ttlMs !== undefined ? { ttlMs: options.ttlMs } : {}),
+        ...(options?.secret !== undefined ? { secret: options.secret } : {}),
+      }),
+    delete: async (key: string): Promise<{ deleted: boolean }> =>
+      this.call('cache.delete', { key }),
+    clear: async (): Promise<{ cleared: number }> =>
+      this.call('cache.clear'),
+  };
+
   async streamChat(
     req: ChatRequest,
     options: StreamChatOptions,
@@ -373,6 +398,15 @@ export class AgentLinkClient {
 
 export * from '@web-agent-link/protocol';
 export * from './fallback.js';
+export * from './claude.js';
+export * from './codex.js';
+export * from './copilot.js';
+export * from './opencode.js';
+export * from './gemini.js';
+export * from './agy.js';
+export * from './cursor.js';
+export * from './kiro.js';
+export * from './grok.js';
 export {
   createTsCoreEngine,
   normalizeSafeRelativePath,

@@ -1,5 +1,6 @@
 import {
   PROTOCOL_VERSION,
+  isInternalOnlyRequestType,
   isRequestEnvelope,
   makeError,
   makeErrorResponse,
@@ -48,6 +49,7 @@ export interface BridgeRouterDeps {
   onConsentRequested?: (origin: string) => void;
   requestSkillApproval?: (origin: string, payload: SkillApprovalPayload) => Promise<SkillApprovalDecision>;
   requestMcpApproval?: (origin: string, payload: McpApprovalPayload) => Promise<McpApprovalDecision>;
+  handleCacheRequest?: (origin: string, req: RequestEnvelope) => Promise<HostOutboundMessage>;
   onAudit?: (entry: AuditLogEntry) => void;
 }
 
@@ -280,6 +282,33 @@ export class BridgeRouter {
           makeError('ORIGIN_DENIED', `Origin '${origin}' has not been approved in AgentLink`),
         ),
       );
+      return;
+    }
+
+    if (isInternalOnlyRequestType(raw.type)) {
+      port.postMessage(
+        makeErrorResponse(
+          raw.id,
+          makeError('ORIGIN_DENIED', `Operation '${raw.type}' is internal to the extension and cannot be called by web pages`),
+        ),
+      );
+      return;
+    }
+
+    if (
+      raw.type === 'cache.get' ||
+      raw.type === 'cache.set' ||
+      raw.type === 'cache.delete' ||
+      raw.type === 'cache.clear'
+    ) {
+      if (!this.deps.handleCacheRequest) {
+        port.postMessage(
+          makeErrorResponse(raw.id, makeError('UNSUPPORTED', 'Origin cache is not enabled')),
+        );
+        return;
+      }
+      const cacheResp = await this.deps.handleCacheRequest(origin, raw);
+      port.postMessage(cacheResp);
       return;
     }
 

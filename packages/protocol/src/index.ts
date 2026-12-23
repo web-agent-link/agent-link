@@ -4,6 +4,14 @@ import type {
   ClaudeRunOptions,
   ClaudeUsageMetrics,
 } from './claude.js';
+import type { CodexRunOptions } from './codex.js';
+import type { CopilotRunOptions } from './copilot.js';
+import type { OpenCodeRunOptions } from './opencode.js';
+import type { GeminiRunOptions } from './gemini.js';
+import type { AgyRunOptions } from './agy.js';
+import type { CursorRunOptions } from './cursor.js';
+import type { KiroRunOptions } from './kiro.js';
+import type { GrokRunOptions } from './grok.js';
 
 export const PROTOCOL_VERSION = 'v1' as const;
 export const NATIVE_HOST_NAME = 'dev.agentlink.host' as const;
@@ -32,7 +40,8 @@ export type ErrorCode =
   | 'TIMEOUT'
   | 'PROTOCOL_MISMATCH'
   | 'DISCONNECTED'
-  | 'UNSUPPORTED';
+  | 'UNSUPPORTED'
+  | 'KEYSTORE_UNAVAILABLE';
 
 export interface ProtocolError {
   code: ErrorCode;
@@ -54,7 +63,22 @@ export type RequestType =
   | 'mcp.register'
   | 'mcp.remove'
   | 'chat.stream'
-  | 'run.cancel';
+  | 'run.cancel'
+  | 'cache.get'
+  | 'cache.set'
+  | 'cache.delete'
+  | 'cache.clear'
+  | 'vault.wrapKey'
+  | 'vault.unwrapKey';
+
+export const INTERNAL_ONLY_REQUEST_TYPES: ReadonlySet<RequestType> = new Set<RequestType>([
+  'vault.wrapKey',
+  'vault.unwrapKey',
+]);
+
+export function isInternalOnlyRequestType(type: RequestType): boolean {
+  return INTERNAL_ONLY_REQUEST_TYPES.has(type);
+}
 
 export interface RequestEnvelope<T = unknown> {
   id: string;
@@ -157,10 +181,58 @@ export interface ChatRequest {
   mcpNames?: string[];
   context?: ChatContext;
   claude?: ClaudeRunOptions;
+  codex?: CodexRunOptions;
+  copilot?: CopilotRunOptions;
+  opencode?: OpenCodeRunOptions;
+  gemini?: GeminiRunOptions;
+  agy?: AgyRunOptions;
+  cursor?: CursorRunOptions;
+  kiro?: KiroRunOptions;
+  grok?: GrokRunOptions;
 }
 
 export interface CancelRequest {
   runId: string;
+}
+
+export interface CacheGetRequest {
+  key: string;
+}
+
+export interface CacheGetResult {
+  found: boolean;
+  value?: unknown;
+  expiresAt?: number;
+  secret?: boolean;
+}
+
+export interface CacheSetRequest {
+  key: string;
+  value: unknown;
+  ttlMs?: number;
+  secret?: boolean;
+}
+
+export interface CacheDeleteRequest {
+  key: string;
+}
+
+export interface VaultWrapKeyRequest {
+  origin: string;
+  keyBase64: string;
+}
+
+export interface VaultWrapKeyResult {
+  wrappedKeyBase64: string;
+}
+
+export interface VaultUnwrapKeyRequest {
+  origin: string;
+  wrappedKeyBase64: string;
+}
+
+export interface VaultUnwrapKeyResult {
+  keyBase64: string;
 }
 
 export type AgentStreamEvent =
@@ -284,6 +356,12 @@ const VALID_REQUEST_TYPES = new Set<string>([
   'mcp.remove',
   'chat.stream',
   'run.cancel',
+  'cache.get',
+  'cache.set',
+  'cache.delete',
+  'cache.clear',
+  'vault.wrapKey',
+  'vault.unwrapKey',
 ]);
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
@@ -358,4 +436,12 @@ export function makeRequest<T>(id: string, type: RequestType, payload?: T): Requ
 }
 
 export * from './claude.js';
+export * from './codex.js';
+export * from './copilot.js';
+export * from './opencode.js';
+export * from './gemini.js';
+export * from './agy.js';
+export * from './cursor.js';
+export * from './kiro.js';
+export * from './grok.js';
 export * from './schemas.js';

@@ -27,12 +27,16 @@ declare namespace chrome {
         ) => boolean | void,
       ): void;
     };
+    const onStartup: { addListener(cb: () => void): void };
+    const onInstalled: { addListener(cb: () => void): void };
+    function getURL(path: string): string;
   }
 
   namespace storage {
     interface LocalStorageArea {
       get(keys?: string | string[] | null): Promise<Record<string, unknown>>;
       set(items: Record<string, unknown>): Promise<void>;
+      setAccessLevel?(accessOptions: { accessLevel: 'TRUSTED_CONTEXTS' | 'TRUSTED_AND_UNTRUSTED_CONTEXTS' }): Promise<void>;
     }
     const local: LocalStorageArea;
   }
@@ -56,7 +60,4 @@ declare namespace chrome {
     const onRemoved: { addListener(cb: (windowId: number) => void): void };
   }
 
-  namespace runtime {
-    function getURL(path: string): string;
-  }
 }

@@ -86,5 +86,5 @@ Every module is pure TypeScript (zero Node built-ins) so it runs identically in 
 - **Protocol (`packages/protocol/src/claude.ts`)**: Done & tested (`6/6` tests passing).
 - **Core Engine Phase 1 (`skill.ts`, `mcp.ts`, `sanitize.ts`)**: Done & tested.
 - **Core Engine Phase 2 (`settings.ts`, `agents.ts`, `rules.ts`, `output-styles.ts`)**: Done & tested (`20/20` tests passing).
-- **Client Phase 3 (`packages/client/src/claude.ts`)**: Pending.
-- **Native Host Phase 4 (`adapters.ts` flag wiring & stream parser)**: Pending (also fix `--permission-mode manual` → `default` in `adapters.ts`).
+- **Client Phase 3 (`packages/client/src/claude.ts`)**: Done & tested (`11/11` tests passing).
+- **Native Host Phase 4 (`packages/native-host/src/runtime/claude.ts` + `adapters.ts` + `router.ts`)**: Done & tested (`25/25` tests passing, including `--permission-mode default` fix).

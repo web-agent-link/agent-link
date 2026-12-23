@@ -7,44 +7,79 @@
   </head>
   <body>
     <header>
-      <h1>AgentLink</h1>
-      <span id="host-badge" class="badge">Checking…</span>
+      <div class="brand-group">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <h1>AgentLink</h1>
+      </div>
+      <span id="host-badge" class="badge" role="status">Checking…</span>
     </header>
-    <nav class="tabs">
-      <button class="tab active" data-tab="status">Status</button>
-      <button class="tab" data-tab="installed">Installed</button>
-      <button class="tab" data-tab="audit">Audit</button>
-    </nav>
-    <div id="error-banner" style="display:none;margin-bottom:8px;"></div>
 
-    <div id="tab-status" class="tab-panel">
-      <section id="helper-cta" class="card" style="display:none;"></section>
+    <nav class="tabs" role="tablist" aria-label="AgentLink sections">
+      <button
+        id="tab-btn-status"
+        class="tab active"
+        type="button"
+        role="tab"
+        aria-selected="true"
+        aria-controls="tab-status"
+        data-tab="status"
+      >
+        Status
+      </button>
+      <button
+        id="tab-btn-installed"
+        class="tab"
+        type="button"
+        role="tab"
+        aria-selected="false"
+        aria-controls="tab-installed"
+        data-tab="installed"
+      >
+        Installed
+      </button>
+      <button
+        id="tab-btn-audit"
+        class="tab"
+        type="button"
+        role="tab"
+        aria-selected="false"
+        aria-controls="tab-audit"
+        data-tab="audit"
+      >
+        Audit
+      </button>
+    </nav>
+
+    <div id="error-banner" class="banner-slot" hidden></div>
+
+    <div id="tab-status" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-status">
+      <section id="helper-cta" class="card" hidden></section>
       <section id="active-site" class="card"></section>
       <section class="card">
         <h2>Local Agents</h2>
-        <ul id="agent-list"></ul>
+        <ul id="agent-list" class="segmented-list"></ul>
       </section>
       <section class="card">
         <h2>Approved Sites</h2>
-        <ul id="consent-list"></ul>
+        <ul id="consent-list" class="segmented-list"></ul>
       </section>
     </div>
 
-    <div id="tab-installed" class="tab-panel" style="display:none;">
+    <div id="tab-installed" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-installed" hidden>
       <section class="card">
         <h2>Managed Skills</h2>
-        <ul id="installed-skills"></ul>
+        <ul id="installed-skills" class="segmented-list"></ul>
       </section>
       <section class="card">
         <h2>Registered MCP (Redacted)</h2>
-        <ul id="installed-mcp"></ul>
+        <ul id="installed-mcp" class="segmented-list"></ul>
       </section>
     </div>
 
-    <div id="tab-audit" class="tab-panel" style="display:none;">
+    <div id="tab-audit" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-audit" hidden>
       <section class="card">
         <h2>Recent Actions</h2>
-        <ul id="audit-list"></ul>
+        <ul id="audit-list" class="segmented-list"></ul>
       </section>
     </div>
 

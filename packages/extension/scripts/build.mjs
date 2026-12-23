@@ -84,7 +84,7 @@ const icons = {
 const baseManifest = {
   manifest_version: 3,
   name: 'AgentLink — Local Agent Bridge',
-  version: '0.1.0',
+  version: '0.2.0',
   description: 'Connect web apps to your locally installed coding agents on demand (zero daemon).',
   permissions: ['nativeMessaging', 'storage', 'activeTab'],
   icons,

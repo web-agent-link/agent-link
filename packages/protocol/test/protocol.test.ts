@@ -14,9 +14,19 @@ import {
   makeResponse,
   makeError,
   makeErrorResponse,
+  isInternalOnlyRequestType,
+  INTERNAL_ONLY_REQUEST_TYPES,
   SCHEMAS,
   type ChatRequest,
   type ClaudeConfigPack,
+  type CodexConfigPack,
+  type CopilotConfigPack,
+  type OpenCodeConfigPack,
+  type GeminiConfigPack,
+  type AgyConfigPack,
+  type CursorConfigPack,
+  type KiroConfigPack,
+  type GrokConfigPack,
 } from '../src/index.js';
 
 test('constants match protocol v1 and Chromium limits', () => {
@@ -128,4 +138,228 @@ test('Claude Code Phase 2 & 3 protocol types work with request and stream guards
     outputStyles: [{ name: 'concise', description: 'Brief replies', prompt: 'Keep answers short.' }],
   };
   assert.equal(pack.subagents?.[0]?.name, 'reviewer');
+});
+
+test('Codex protocol types work with ChatRequest and config pack', () => {
+  const reqPayload: ChatRequest = {
+    agentId: 'codex',
+    prompt: 'Analyze repo',
+    codex: {
+      profile: 'ci',
+      sandboxMode: 'read-only',
+      approvalPolicy: 'never',
+      outputSchema: './schema.json',
+      images: ['./screen.png'],
+      addDirs: ['../shared'],
+      resumeLast: false,
+    },
+  };
+  assert.equal(isRequestEnvelope(makeRequest('cx1', 'chat.stream', reqPayload)), true);
+
+  const pack: CodexConfigPack = {
+    configScope: 'profile',
+    profileName: 'ci',
+    config: {
+      model: 'gpt-5-codex',
+      sandboxMode: 'workspace-write',
+      approvalPolicy: 'on-request',
+    },
+    agentsMd: [{ target: 'AGENTS.md', sectionId: 'agentlink', content: 'Run npm test.' }],
+    execRules: [{ id: 'safe-git', content: 'prefix_rule(pattern=["git", "status"], decision="allow")' }],
+    mcpServers: [
+      {
+        name: 'prod-api',
+        transport: 'http',
+        url: 'https://mcp.example.com/mcp',
+        scope: 'project',
+        codex: {
+          bearerTokenEnvVar: 'PROD_API_TOKEN',
+          startupTimeoutSec: 30,
+          toolTimeoutSec: 120,
+          enabledTools: ['search', 'delete'],
+          disabledTools: ['delete'],
+          defaultToolsApprovalMode: 'writes',
+        },
+      },
+    ],
+  };
+  assert.equal(pack.profileName, 'ci');
+  assert.equal(pack.mcpServers?.[0]?.codex?.bearerTokenEnvVar, 'PROD_API_TOKEN');
+});
+
+test('Copilot protocol types work with ChatRequest and config pack', () => {
+  const reqPayload: ChatRequest = {
+    agentId: 'copilot',
+    prompt: 'Review PR',
+    copilot: {
+      agent: 'security-reviewer',
+      allowTools: ['shell(git diff *)'],
+      denyTools: ['shell(rm *)'],
+      outputFormat: 'json',
+    },
+  };
+  assert.equal(isRequestEnvelope(makeRequest('cp1', 'chat.stream', reqPayload)), true);
+
+  const pack: CopilotConfigPack = {
+    mcpScope: 'github',
+    instructions: [{ target: '.github/copilot-instructions.md', sectionId: 'agentlink', content: 'Use TypeScript.' }],
+    customAgents: [{ name: 'security-reviewer', description: 'Security audit', prompt: 'Look for vulnerabilities.' }],
+    hooks: [{ event: 'preToolUse', command: './scripts/guard.sh', timeout: 10 }],
+    mcpServers: [{ name: 'docs', transport: 'http', url: 'https://docs.example.com/mcp', scope: 'project' }],
+  };
+  assert.equal(pack.customAgents?.[0]?.name, 'security-reviewer');
+});
+
+test('OpenCode protocol types work with ChatRequest and config pack', () => {
+  const reqPayload: ChatRequest = {
+    agentId: 'opencode',
+    prompt: 'Analyze PR',
+    opencode: {
+      format: 'json',
+      agent: 'build',
+      continueLast: false,
+      files: ['src/index.ts'],
+      standalone: true,
+    },
+  };
+  assert.equal(isRequestEnvelope(makeRequest('oc1', 'chat.stream', reqPayload)), true);
+
+  const pack: OpenCodeConfigPack = {
+    configScope: 'project',
+    config: {
+      $schema: 'https://opencode.ai/config.json',
+      model: 'anthropic/claude-sonnet-4-5',
+      permissions: [{ action: 'bash', resource: 'git status', effect: 'allow' }],
+    },
+    agents: [{ name: 'reviewer', description: 'Reviewer', prompt: 'Check edge cases.' }],
+    commands: [{ name: 'team/review', description: 'Team review', template: 'Review $ARGUMENTS' }],
+    instructions: [{ target: 'AGENTS.md', sectionId: 'agentlink', content: 'Use ESM.' }],
+    mcpServers: [
+      {
+        name: 'remote-api',
+        transport: 'http',
+        url: 'https://mcp.example.com/mcp',
+        scope: 'project',
+        headers: { Authorization: 'Bearer {env:REMOTE_API_KEY}' },
+        opencode: { oauth: false, timeout: { startup: 30000, catalog: 60000 } },
+      },
+    ],
+  };
+  assert.equal(pack.commands?.[0]?.name, 'team/review');
+});
+
+test('Gemini protocol types work with ChatRequest and config pack', () => {
+  const reqPayload: ChatRequest = {
+    agentId: 'gemini',
+    prompt: 'Summarize changes',
+    gemini: {
+      approvalMode: 'plan',
+      outputFormat: 'stream-json',
+      sandbox: true,
+      includeDirectories: ['../shared'],
+    },
+  };
+  assert.equal(isRequestEnvelope(makeRequest('gm1', 'chat.stream', reqPayload)), true);
+
+  const pack: GeminiConfigPack = {
+    settingsScope: 'project',
+    settings: {
+      model: 'gemini-2.5-pro',
+      approvalMode: 'default',
+      excludeTools: ['run_shell_command(rm *)'],
+      hooks: {
+        BeforeTool: [{ matcher: 'write_file', hooks: [{ name: 'guard', type: 'command', command: './guard.sh' }] }],
+      },
+    },
+    commands: [{ name: 'changelog', description: 'Update changelog', prompt: 'Update for: {{args}}' }],
+    memory: [{ target: 'GEMINI.md', sectionId: 'agentlink', content: 'Use ESM.' }],
+    subagents: [{ name: 'researcher', description: 'Code search', prompt: 'Find usages.' }],
+    extensionManifest: { name: 'my-ext', version: '1.0.0', contextFileName: 'GEMINI.md' },
+  };
+  assert.equal(pack.commands?.[0]?.name, 'changelog');
+});
+
+test('agy protocol types work with ChatRequest and config pack', () => {
+  const reqPayload: ChatRequest = {
+    agentId: 'agy',
+    prompt: 'List routes',
+    agy: { outputFormat: 'json' },
+  };
+  assert.equal(isRequestEnvelope(makeRequest('ag1', 'chat.stream', reqPayload)), true);
+
+  const pack: AgyConfigPack = {
+    mcpScope: 'project',
+    rules: [{ id: 'style', content: 'Use Zod for validation.' }],
+    memory: [{ target: 'AGENTS.md', sectionId: 'agentlink', content: 'Use ESM.' }],
+    mcpServers: [{ name: 'docs', transport: 'http', url: 'https://docs.example.com/mcp', scope: 'project' }],
+  };
+  assert.equal(pack.rules?.[0]?.id, 'style');
+});
+
+test('Cursor protocol types work with ChatRequest and config pack', () => {
+  const reqPayload: ChatRequest = {
+    agentId: 'cursor',
+    prompt: 'Refactor auth',
+    cursor: { outputFormat: 'stream-json', streamPartialOutput: true, continueLast: false },
+  };
+  assert.equal(isRequestEnvelope(makeRequest('cu1', 'chat.stream', reqPayload)), true);
+
+  const pack: CursorConfigPack = {
+    mcpScope: 'project',
+    rules: [{ id: 'ts-rules', description: 'TS standards', globs: ['**/*.ts'], alwaysApply: false, content: 'Use strict mode.' }],
+    instructions: [{ target: 'AGENTS.md', sectionId: 'agentlink', content: 'Run tests.' }],
+    mcpServers: [{ name: 'docs', transport: 'http', url: 'https://docs.example.com/mcp', scope: 'project' }],
+  };
+  assert.equal(pack.rules?.[0]?.id, 'ts-rules');
+});
+
+test('Kiro protocol types work with ChatRequest and config pack', () => {
+  const reqPayload: ChatRequest = {
+    agentId: 'kiro',
+    prompt: 'Refactor auth',
+    kiro: { agent: 'reviewer', trustTools: ['fs_read'], sandbox: true, outputFormat: 'stream-json', requireMcpStartup: true },
+  };
+  assert.equal(isRequestEnvelope(makeRequest('kr1', 'chat.stream', reqPayload)), true);
+
+  const pack: KiroConfigPack = {
+    agents: [{ name: 'reviewer', description: 'Reviewer', prompt: 'Review carefully.' }],
+    steering: [{ id: 'conventions', sectionId: 'agentlink', content: 'Use strict TS.' }],
+    hooks: [{ id: 'lint', version: 'v1', hooks: [{ name: 'Lint', trigger: 'PostFileSave', action: { type: 'command', command: 'npm run lint' } }] }],
+    mcpServers: [{ name: 'unleash', transport: 'stdio', command: 'npx', args: ['-y', '@unleash/mcp@latest'], scope: 'project', autoApprove: ['get_flag_state'] }],
+  };
+  assert.equal(pack.agents?.[0]?.name, 'reviewer');
+});
+
+test('Grok Build protocol types work with ChatRequest and config pack', () => {
+  const reqPayload: ChatRequest = {
+    agentId: 'grok',
+    prompt: 'Review PR',
+    grok: { outputFormat: 'streaming-json', worktree: 'pr-42', sandbox: 'read-only', deny: ['Bash(rm -rf *)'], maxTurns: 5 },
+  };
+  assert.equal(isRequestEnvelope(makeRequest('gk1', 'chat.stream', reqPayload)), true);
+
+  const pack: GrokConfigPack = {
+    config: { model: 'grok-code-fast', sandbox: 'read-only' },
+    hooks: [{ id: 'safety', hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: './check.sh', timeout: 10 }] }] } }],
+    instructions: [{ target: 'AGENTS.md', sectionId: 'agentlink', content: 'Use ESM.' }],
+    mcpServers: [{ name: 'fs', transport: 'stdio', command: 'npx', args: ['-y', 'fs-mcp'], scope: 'project', startupTimeoutSec: 30 }],
+  };
+  assert.equal(pack.hooks?.[0]?.id, 'safety');
+});
+
+test('cache and vault protocol envelopes validate and mark vault ops internal-only', () => {
+  const schemaTypes = new Set<string>(SCHEMAS.requestEnvelope.properties.type.enum);
+
+  for (const op of ['cache.get', 'cache.set', 'cache.delete', 'cache.clear'] as const) {
+    assert.equal(isRequestEnvelope(makeRequest(`req_${op}`, op, { key: 'k' })), true);
+    assert.equal(isInternalOnlyRequestType(op), false);
+    assert.equal(schemaTypes.has(op), true, `schema missing ${op}`);
+  }
+
+  for (const op of ['vault.wrapKey', 'vault.unwrapKey'] as const) {
+    assert.equal(isRequestEnvelope(makeRequest(`req_${op}`, op, { origin: 'https://a.example', keyBase64: 'AA==' })), true);
+    assert.equal(isInternalOnlyRequestType(op), true);
+    assert.equal(INTERNAL_ONLY_REQUEST_TYPES.has(op), true);
+    assert.equal(schemaTypes.has(op), true, `schema missing ${op}`);
+  }
 });

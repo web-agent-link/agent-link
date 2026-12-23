@@ -3,6 +3,15 @@ import type {
   AgentId,
   AgentInfo,
   AgentStreamEvent,
+  ClaudeRunOptions,
+  CodexRunOptions,
+  CopilotRunOptions,
+  GeminiRunOptions,
+  AgyRunOptions,
+  CursorRunOptions,
+  KiroRunOptions,
+  GrokRunOptions,
+  OpenCodeRunOptions,
   PermissionMode,
 } from '@web-agent-link/protocol';
 import type { ResolvedExecutable } from './resolve-bin.js';
@@ -15,6 +24,16 @@ export interface NormalizedRunRequest {
   cwd: string;
   model?: string;
   permissionMode: PermissionMode;
+  allowUnsafeModes?: boolean;
+  claude?: ClaudeRunOptions;
+  codex?: CodexRunOptions;
+  copilot?: CopilotRunOptions;
+  opencode?: OpenCodeRunOptions;
+  gemini?: GeminiRunOptions;
+  agy?: AgyRunOptions;
+  cursor?: CursorRunOptions;
+  kiro?: KiroRunOptions;
+  grok?: GrokRunOptions;
 }
 
 export interface BuiltCommand {

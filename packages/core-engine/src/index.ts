@@ -120,3 +120,11 @@ export {
 };
 
 export * from './claude/index.js';
+export * from './codex/index.js';
+export * from './copilot/index.js';
+export * from './opencode/index.js';
+export * from './gemini/index.js';
+export * from './agy/index.js';
+export * from './cursor/index.js';
+export * from './kiro/index.js';
+export * from './grok/index.js';

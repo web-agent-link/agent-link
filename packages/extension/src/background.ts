@@ -2,8 +2,19 @@ import {
   NATIVE_HOST_NAME,
   PROTOCOL_VERSION,
   isResponseEnvelope,
+  makeError,
+  makeErrorResponse,
   makeRequest,
+  makeResponse,
+  type CacheDeleteRequest,
+  type CacheGetRequest,
+  type CacheGetResult,
+  type CacheSetRequest,
+  type HostOutboundMessage,
+  type RequestEnvelope,
   type RiskFinding,
+  type VaultUnwrapKeyResult,
+  type VaultWrapKeyResult,
 } from '@web-agent-link/protocol';
 import { createTsCoreEngine, decodeBase64Strict, decodeUtf8Fatal } from '@web-agent-link/core-engine';
 import { BridgeRouter, type RoutePort } from './core/bridge-router.js';
@@ -20,13 +31,268 @@ import {
   type SkillApprovalPayload,
 } from './core/approval.js';
 import { formatHostErrorBanner } from './core/errors.js';
+import { OriginCacheManager, type OriginCacheMap } from './core/origin-cache.js';
+import {
+  decryptSecret,
+  encodeDekBase64,
+  encryptSecret,
+  generateDekBytes,
+  importDekFromBase64,
+  importDekKey,
+} from './core/secret-envelope.js';
 
 const CONSENT_STORAGE_KEY = 'agentlink.consents.v1';
 const AUDIT_STORAGE_KEY = 'agentlink.audit.v1';
-const EXT_VERSION = '0.1.0';
+const CACHE_STORAGE_KEY = 'agentlink.cache.v1';
+const DEKS_STORAGE_KEY = 'agentlink.deks.v1';
+const EXT_VERSION = '0.2.0';
 const coreEngine = createTsCoreEngine();
+const originCache = new OriginCacheManager();
+const dekMemoryCache = new Map<string, CryptoKey>();
 let lastHostError: string | null = null;
 let approvalSeq = 0;
+
+function enforceTrustedStorageAccess(): void {
+  try {
+    void chrome.storage.local.setAccessLevel?.({ accessLevel: 'TRUSTED_CONTEXTS' });
+  } catch {
+    // Some browser versions may not implement setAccessLevel on storage.local.
+  }
+}
+
+async function readOriginCache(): Promise<OriginCacheMap> {
+  const res = await chrome.storage.local.get(CACHE_STORAGE_KEY);
+  const val = res[CACHE_STORAGE_KEY];
+  return typeof val === 'object' && val !== null ? (val as OriginCacheMap) : {};
+}
+
+async function writeOriginCache(map: OriginCacheMap): Promise<void> {
+  await chrome.storage.local.set({ [CACHE_STORAGE_KEY]: map });
+}
+
+async function sweepOriginCache(): Promise<void> {
+  const current = await readOriginCache();
+  const { map, removedCount } = originCache.sweepExpired(current);
+  if (removedCount > 0) {
+    await writeOriginCache(map);
+  }
+}
+
+async function readWrappedDeks(): Promise<Record<string, string>> {
+  const res = await chrome.storage.local.get(DEKS_STORAGE_KEY);
+  const val = res[DEKS_STORAGE_KEY];
+  return typeof val === 'object' && val !== null ? (val as Record<string, string>) : {};
+}
+
+async function writeWrappedDeks(map: Record<string, string>): Promise<void> {
+  await chrome.storage.local.set({ [DEKS_STORAGE_KEY]: map });
+}
+
+async function deleteOriginDek(origin: string): Promise<void> {
+  dekMemoryCache.delete(origin);
+  const deks = await readWrappedDeks();
+  if (Object.prototype.hasOwnProperty.call(deks, origin)) {
+    delete deks[origin];
+    await writeWrappedDeks(deks);
+  }
+}
+
+async function getExistingDek(origin: string): Promise<CryptoKey | null> {
+  const cached = dekMemoryCache.get(origin);
+  if (cached) return cached;
+  const deks = await readWrappedDeks();
+  const wrappedKeyBase64 = deks[origin];
+  if (!wrappedKeyBase64) return null;
+
+  const unwrapResp = await router.sendInternal(
+    makeRequest(`v_uw_${Date.now()}`, 'vault.unwrapKey', { origin, wrappedKeyBase64 }),
+    10_000,
+  );
+  if (!isResponseEnvelope(unwrapResp) || !unwrapResp.ok || !unwrapResp.data) {
+    const code = isResponseEnvelope(unwrapResp) && unwrapResp.error ? unwrapResp.error.code : 'KEYSTORE_UNAVAILABLE';
+    const message = isResponseEnvelope(unwrapResp) && unwrapResp.error ? unwrapResp.error.message : 'Unable to unwrap origin key';
+    throw Object.assign(new Error(message), { code });
+  }
+  const { keyBase64 } = unwrapResp.data as VaultUnwrapKeyResult;
+  const key = await importDekFromBase64(keyBase64);
+  dekMemoryCache.set(origin, key);
+  return key;
+}
+
+async function getOrCreateDek(origin: string): Promise<CryptoKey> {
+  const existing = await getExistingDek(origin);
+  if (existing) return existing;
+
+  const raw = generateDekBytes();
+  try {
+    const keyBase64 = encodeDekBase64(raw);
+    const wrapResp = await router.sendInternal(
+      makeRequest(`v_w_${Date.now()}`, 'vault.wrapKey', { origin, keyBase64 }),
+      10_000,
+    );
+    if (!isResponseEnvelope(wrapResp) || !wrapResp.ok || !wrapResp.data) {
+      const code = isResponseEnvelope(wrapResp) && wrapResp.error ? wrapResp.error.code : 'KEYSTORE_UNAVAILABLE';
+      const message = isResponseEnvelope(wrapResp) && wrapResp.error ? wrapResp.error.message : 'OS keystore unavailable';
+      throw Object.assign(new Error(message), { code });
+    }
+    const { wrappedKeyBase64 } = wrapResp.data as VaultWrapKeyResult;
+    const deks = await readWrappedDeks();
+    deks[origin] = wrappedKeyBase64;
+    await writeWrappedDeks(deks);
+
+    const key = await importDekKey(raw);
+    dekMemoryCache.set(origin, key);
+    return key;
+  } finally {
+    raw.fill(0);
+  }
+}
+
+async function clearOriginCache(origin: string): Promise<number> {
+  const current = await readOriginCache();
+  const { map, removedCount } = originCache.clearOrigin(current, origin);
+  if (removedCount > 0) {
+    await writeOriginCache(map);
+  }
+  return removedCount;
+}
+
+async function handleCacheRequest(origin: string, req: RequestEnvelope): Promise<HostOutboundMessage> {
+  try {
+    if (req.type === 'cache.get') {
+      const payload = (req.payload ?? {}) as Partial<CacheGetRequest>;
+      if (!payload.key) {
+        return makeErrorResponse(req.id, makeError('INVALID_REQUEST', 'Missing cache key'));
+      }
+      const current = await readOriginCache();
+      const res = originCache.get(current, origin, payload.key);
+      if (res.mutated) {
+        await writeOriginCache(res.map);
+      }
+      if (!res.found) {
+        return makeResponse<CacheGetResult>(req.id, { found: false });
+      }
+      if (res.secret) {
+        const dek = await getExistingDek(origin);
+        if (!dek || !res.envelope) {
+          return makeErrorResponse(req.id, makeError('KEYSTORE_UNAVAILABLE', 'Origin decryption key is unavailable'));
+        }
+        const value = await decryptSecret(dek, origin, payload.key, res.envelope);
+        return makeResponse<CacheGetResult>(req.id, {
+          found: true,
+          value,
+          expiresAt: res.expiresAt,
+          secret: true,
+        });
+      }
+      return makeResponse<CacheGetResult>(req.id, {
+        found: true,
+        value: res.value,
+        expiresAt: res.expiresAt,
+        secret: false,
+      });
+    }
+
+    if (req.type === 'cache.set') {
+      const payload = (req.payload ?? {}) as Partial<CacheSetRequest>;
+      if (!payload.key) {
+        return makeErrorResponse(req.id, makeError('INVALID_REQUEST', 'Missing cache key'));
+      }
+      const current = await readOriginCache();
+      const isSecret = Boolean(payload.secret);
+      if (isSecret) {
+        const dek = await getOrCreateDek(origin);
+        const envelope = await encryptSecret(dek, origin, payload.key, payload.value);
+        const res = originCache.set(current, origin, payload.key, undefined, payload.ttlMs, Date.now(), {
+          secret: true,
+          envelope,
+        });
+        await writeOriginCache(res.map);
+        void recordAudit({
+          timestamp: new Date().toISOString(),
+          origin,
+          action: 'cache.set',
+          target: payload.key,
+          outcome: 'approved',
+          detail: 'secret=true',
+        });
+        return makeResponse(req.id, { stored: true, secret: true, expiresAt: res.entry.expiresAt });
+      }
+
+      const res = originCache.set(current, origin, payload.key, payload.value, payload.ttlMs);
+      await writeOriginCache(res.map);
+      void recordAudit({
+        timestamp: new Date().toISOString(),
+        origin,
+        action: 'cache.set',
+        target: payload.key,
+        outcome: 'approved',
+        detail: 'secret=false',
+      });
+      return makeResponse(req.id, { stored: true, secret: false, expiresAt: res.entry.expiresAt });
+    }
+
+    if (req.type === 'cache.delete') {
+      const payload = (req.payload ?? {}) as Partial<CacheDeleteRequest>;
+      if (!payload.key) {
+        return makeErrorResponse(req.id, makeError('INVALID_REQUEST', 'Missing cache key'));
+      }
+      const current = await readOriginCache();
+      const res = originCache.delete(current, origin, payload.key);
+      if (res.deleted) {
+        await writeOriginCache(res.map);
+        void recordAudit({
+          timestamp: new Date().toISOString(),
+          origin,
+          action: 'cache.delete',
+          target: payload.key,
+          outcome: 'approved',
+        });
+      }
+      return makeResponse(req.id, { deleted: res.deleted });
+    }
+
+    if (req.type === 'cache.clear') {
+      const removedCount = await clearOriginCache(origin);
+      void recordAudit({
+        timestamp: new Date().toISOString(),
+        origin,
+        action: 'cache.clear',
+        target: origin,
+        outcome: 'approved',
+        detail: `Cleared ${removedCount} item(s)`,
+      });
+      return makeResponse(req.id, { cleared: removedCount });
+    }
+
+    return makeErrorResponse(req.id, makeError('UNKNOWN_OP', `Unsupported cache operation '${req.type}'`));
+  } catch (err) {
+    const code =
+      typeof err === 'object' && err !== null && 'code' in err && typeof err.code === 'string'
+        ? err.code
+        : 'INVALID_REQUEST';
+    const message = err instanceof Error ? err.message : String(err);
+    const normalizedCode =
+      code === 'KEYSTORE_UNAVAILABLE' || code === 'HOST_MISSING'
+        ? 'KEYSTORE_UNAVAILABLE'
+        : code === 'ORIGIN_DENIED'
+          ? 'ORIGIN_DENIED'
+          : code === 'EXEC_FAILED'
+            ? 'EXEC_FAILED'
+            : 'INVALID_REQUEST';
+    return makeErrorResponse(req.id, makeError(normalizedCode, message));
+  }
+}
+
+enforceTrustedStorageAccess();
+chrome.runtime.onInstalled.addListener(() => {
+  enforceTrustedStorageAccess();
+  void sweepOriginCache();
+});
+chrome.runtime.onStartup.addListener(() => {
+  enforceTrustedStorageAccess();
+  void sweepOriginCache();
+});
 
 interface PendingSkillReview {
   kind: 'skill';
@@ -84,7 +350,11 @@ async function setConsent(origin: string, approved: boolean): Promise<ConsentMap
   const map = await readConsents();
   map[norm] = { origin: norm, approved, updatedAt: Date.now() };
   await chrome.storage.local.set({ [CONSENT_STORAGE_KEY]: map });
-  if (!approved) router.revokeOrigin(norm);
+  if (!approved) {
+    router.revokeOrigin(norm);
+    await clearOriginCache(norm);
+    await deleteOriginDek(norm);
+  }
   void recordAudit({
     timestamp: new Date().toISOString(),
     origin: norm,
@@ -101,6 +371,8 @@ async function revokeConsent(origin: string): Promise<ConsentMap> {
   if (norm) {
     delete map[norm];
     router.revokeOrigin(norm);
+    await clearOriginCache(norm);
+    await deleteOriginDek(norm);
     void recordAudit({
       timestamp: new Date().toISOString(),
       origin: norm,
@@ -222,6 +494,7 @@ const router = new BridgeRouter({
   onConsentRequested: (origin) => openConsentWindow(origin),
   requestSkillApproval,
   requestMcpApproval,
+  handleCacheRequest,
   onAudit: (entry) => {
     void recordAudit(entry);
   },
@@ -305,6 +578,8 @@ chrome.runtime.onMessage.addListener((raw, _sender, sendResponse) => {
   if (msg?.type === 'popup.state') {
     void (async () => {
       const consents = await readConsents();
+      const cache = await readOriginCache();
+      const cacheStats = originCache.allStats(cache);
       const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
       const activeOrigin = activeTab?.url ? normalizeOrigin(activeTab.url) : null;
 
@@ -345,6 +620,7 @@ chrome.runtime.onMessage.addListener((raw, _sender, sendResponse) => {
         activeOrigin,
         agents,
         consents: Object.values(consents),
+        cacheStats,
       });
     })();
     return true;
@@ -447,6 +723,25 @@ chrome.runtime.onMessage.addListener((raw, _sender, sendResponse) => {
     void (async () => {
       const consents = await revokeConsent(msg.origin!);
       sendResponse({ ok: true, consents: Object.values(consents) });
+    })();
+    return true;
+  }
+
+  if (msg?.type === 'popup.clearCache' && msg.origin) {
+    void (async () => {
+      const norm = normalizeOrigin(msg.origin!);
+      const removedCount = norm ? await clearOriginCache(norm) : 0;
+      if (norm && removedCount > 0) {
+        void recordAudit({
+          timestamp: new Date().toISOString(),
+          origin: norm,
+          action: 'consent',
+          target: norm,
+          outcome: 'approved',
+          detail: `Cleared ${removedCount} cached item(s)`,
+        });
+      }
+      sendResponse({ ok: true, removedCount });
     })();
     return true;
   }
