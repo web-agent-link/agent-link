@@ -118,3 +118,5 @@ export {
   type AgentSkillPaths,
   type SkillFrontmatter,
 };
+
+export * from './claude/index.js';

@@ -1,3 +1,10 @@
+import type {
+  ClaudeMcpServerStatus,
+  ClaudePermissionDenial,
+  ClaudeRunOptions,
+  ClaudeUsageMetrics,
+} from './claude.js';
+
 export const PROTOCOL_VERSION = 'v1' as const;
 export const NATIVE_HOST_NAME = 'dev.agentlink.host' as const;
 export const WINDOW_CHANNEL = 'agentlink.v1' as const;
@@ -149,6 +156,7 @@ export interface ChatRequest {
   skillIds?: string[];
   mcpNames?: string[];
   context?: ChatContext;
+  claude?: ClaudeRunOptions;
 }
 
 export interface CancelRequest {
@@ -157,11 +165,32 @@ export interface CancelRequest {
 
 export type AgentStreamEvent =
   | { type: 'run_started'; runId: string; agentId: AgentId; sessionId: string }
+  | {
+      type: 'init';
+      model?: string;
+      tools?: string[];
+      mcpServers?: ClaudeMcpServerStatus[];
+      slashCommands?: string[];
+      skills?: string[];
+      agents?: string[];
+      permissionMode?: string;
+    }
   | { type: 'session'; sessionId: string; agentSessionId: string }
+  | { type: 'thinking'; text: string }
   | { type: 'delta'; text: string }
-  | { type: 'tool_use'; name: string; summary?: string }
-  | { type: 'tool_result'; name: string; ok: boolean; summary?: string }
+  | { type: 'tool_use'; name: string; toolUseId?: string; summary?: string; input?: unknown }
+  | { type: 'tool_result'; name: string; toolUseId?: string; ok: boolean; summary?: string; output?: string }
   | { type: 'permission_request'; requestId: string; tool: string; summary: string }
+  | {
+      type: 'result_meta';
+      totalCostUsd?: number;
+      numTurns?: number;
+      usage?: ClaudeUsageMetrics;
+      stopReason?: string;
+      isError?: boolean;
+      structuredOutput?: unknown;
+      permissionDenials?: ClaudePermissionDenial[];
+    }
   | { type: 'stderr'; text: string }
   | { type: 'done'; exitCode: number; durationMs: number; sessionId: string }
   | { type: 'error'; code: ErrorCode; message: string };
@@ -328,4 +357,5 @@ export function makeRequest<T>(id: string, type: RequestType, payload?: T): Requ
     : { id, protocol: PROTOCOL_VERSION, type, payload };
 }
 
+export * from './claude.js';
 export * from './schemas.js';

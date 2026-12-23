@@ -15,6 +15,8 @@ import {
   makeError,
   makeErrorResponse,
   SCHEMAS,
+  type ChatRequest,
+  type ClaudeConfigPack,
 } from '../src/index.js';
 
 test('constants match protocol v1 and Chromium limits', () => {
@@ -73,4 +75,57 @@ test('exported JSON Schemas cover core protocol objects', () => {
   assert.ok(SCHEMAS.skillBundle.required.includes('sha256'));
   assert.ok(SCHEMAS.mcpServerSpec.properties.transport.enum.includes('stdio'));
   assert.equal(SCHEMAS.requestEnvelope.additionalProperties, false);
+});
+
+test('Claude Code Phase 2 & 3 protocol types work with request and stream guards', () => {
+  const reqPayload: ChatRequest = {
+    agentId: 'claude',
+    prompt: 'Review staged diff',
+    claude: {
+      permissionModeOverride: 'plan',
+      allowedTools: ['Read', 'Bash(git diff *)'],
+      maxTurns: 5,
+      maxBudgetUsd: 0.5,
+      effort: 'medium',
+      settingSources: ['project', 'local'],
+      forkSession: true,
+    },
+  };
+  assert.equal(isRequestEnvelope(makeRequest('c1', 'chat.stream', reqPayload)), true);
+
+  const initEvt = {
+    id: 'c1',
+    kind: 'event',
+    event: { type: 'init', model: 'claude-sonnet-4-5', tools: ['Read', 'Bash'], agents: ['reviewer'] },
+  };
+  const thinkingEvt = { id: 'c1', kind: 'event', event: { type: 'thinking', text: 'Checking diff...' } };
+  const resultEvt = {
+    id: 'c1',
+    kind: 'event',
+    event: {
+      type: 'result_meta',
+      totalCostUsd: 0.04,
+      numTurns: 2,
+      usage: { inputTokens: 1200, outputTokens: 350 },
+      isError: false,
+    },
+  };
+  assert.equal(isStreamEventEnvelope(initEvt), true);
+  assert.equal(isStreamEventEnvelope(thinkingEvt), true);
+  assert.equal(isStreamEventEnvelope(resultEvt), true);
+
+  const pack: ClaudeConfigPack = {
+    settingsScope: 'project',
+    settings: {
+      permissions: { allow: ['Read'], deny: ['Bash(rm -rf *)'] },
+      hooks: {
+        PostToolUse: [{ matcher: 'Edit', hooks: [{ type: 'command', command: 'npm run lint' }] }],
+      },
+    },
+    subagents: [{ name: 'reviewer', description: 'Code reviewer', prompt: 'Review carefully.' }],
+    rules: [{ id: 'testing', content: 'Always add tests.', paths: ['src/**/*.ts'] }],
+    memory: [{ content: 'Use ESM imports.', sectionId: 'agentlink', target: 'CLAUDE.md' }],
+    outputStyles: [{ name: 'concise', description: 'Brief replies', prompt: 'Keep answers short.' }],
+  };
+  assert.equal(pack.subagents?.[0]?.name, 'reviewer');
 });
