@@ -69,7 +69,65 @@ function el<K extends keyof HTMLElementTagNameMap>(
   return node;
 }
 
-function renderBanner(banner: ErrorBannerData | null | undefined, onRetry: () => void): void {
+let activeLoads = 0;
+const loadedTabs = new Set<'status' | 'installed' | 'audit'>();
+
+function beginLoad(): void {
+  activeLoads += 1;
+  const bar = document.getElementById('progress-bar');
+  if (bar) {
+    bar.classList.add('active');
+    bar.setAttribute('aria-hidden', 'false');
+  }
+}
+
+function endLoad(): void {
+  activeLoads = Math.max(0, activeLoads - 1);
+  if (activeLoads === 0) {
+    const bar = document.getElementById('progress-bar');
+    if (bar) {
+      bar.classList.remove('active');
+      bar.setAttribute('aria-hidden', 'true');
+    }
+  }
+}
+
+function setButtonLoading(btn: HTMLButtonElement, loading: boolean, label?: string): () => void {
+  const prevNodes = Array.from(btn.childNodes);
+  const prevDisabled = btn.disabled;
+  if (loading) {
+    btn.disabled = true;
+    btn.classList.add('is-loading');
+    btn.setAttribute('aria-busy', 'true');
+    const spinner = el('span', 'btn-spinner');
+    spinner.setAttribute('aria-hidden', 'true');
+    btn.replaceChildren(spinner, document.createTextNode(label ?? btn.textContent ?? ''));
+  }
+  return () => {
+    btn.disabled = prevDisabled;
+    btn.classList.remove('is-loading');
+    btn.removeAttribute('aria-busy');
+    btn.replaceChildren(...prevNodes);
+  };
+}
+
+function renderSkeletonRows(container: HTMLElement, count = 2, asListItem = false): void {
+  container.replaceChildren();
+  const widths = ['w-lg', 'w-md', 'w-sm'];
+  for (let i = 0; i < count; i++) {
+    const group = el('div', 'skeleton-group');
+    group.appendChild(el('div', `skeleton-line ${widths[i % widths.length]}`));
+    if (asListItem) {
+      const li = el('li');
+      li.appendChild(group);
+      container.appendChild(li);
+    } else {
+      container.appendChild(group);
+    }
+  }
+}
+
+function renderBanner(banner: ErrorBannerData | null | undefined, onRetry: (btn: HTMLButtonElement) => void): void {
   const box = document.getElementById('error-banner')!;
   if (!banner) {
     box.hidden = true;
@@ -84,7 +142,7 @@ function renderBanner(banner: ErrorBannerData | null | undefined, onRetry: () =>
   if (banner.retryable) {
     const retry = el('button', 'outlined sm', 'Retry');
     retry.type = 'button';
-    retry.addEventListener('click', onRetry);
+    retry.addEventListener('click', () => onRetry(retry));
     row.appendChild(retry);
   }
   box.appendChild(row);
@@ -124,7 +182,10 @@ function renderHelperCta(show: boolean): void {
   });
   const checkAgain = el('button', 'outlined', 'Check Again');
   checkAgain.type = 'button';
-  checkAgain.addEventListener('click', () => refreshStatus());
+  checkAgain.addEventListener('click', () => {
+    const restore = setButtonLoading(checkAgain, true, 'Checking…');
+    refreshStatus(restore);
+  });
   row.appendChild(dl);
   row.appendChild(checkAgain);
   cta.appendChild(row);
@@ -136,7 +197,10 @@ function renderHelperCta(show: boolean): void {
 }
 
 function renderStatus(state: PopupState): void {
-  renderBanner(state.errorBanner, () => refreshStatus());
+  renderBanner(state.errorBanner, (retryBtn) => {
+    const restore = setButtonLoading(retryBtn, true, 'Retrying…');
+    refreshStatus(restore);
+  });
   renderHelperCta(state.hostStatus === 'missing');
   const badge = document.getElementById('host-badge')!;
   if (state.hostStatus === 'connected') {
@@ -171,10 +235,15 @@ function renderStatus(state: PopupState): void {
     );
     btn.type = 'button';
     btn.addEventListener('click', () => {
+      const restore = setButtonLoading(btn, true, existing?.approved ? 'Revoking…' : 'Allowing…');
+      beginLoad();
       const msg = existing?.approved
         ? { type: 'popup.revokeConsent', origin: state.activeOrigin }
         : { type: 'popup.setConsent', origin: state.activeOrigin, approved: true };
-      chrome.runtime.sendMessage(msg, () => refreshStatus());
+      chrome.runtime.sendMessage(msg, () => {
+        endLoad();
+        refreshStatus(restore);
+      });
     });
     row.appendChild(btn);
     activeBox.appendChild(row);
@@ -212,14 +281,24 @@ function renderStatus(state: PopupState): void {
         const clearBtn = el('button', 'outlined sm', 'Clear cache');
         clearBtn.type = 'button';
         clearBtn.addEventListener('click', () => {
-          chrome.runtime.sendMessage({ type: 'popup.clearCache', origin: item.origin }, () => refreshStatus());
+          const restore = setButtonLoading(clearBtn, true, 'Clearing…');
+          beginLoad();
+          chrome.runtime.sendMessage({ type: 'popup.clearCache', origin: item.origin }, () => {
+            endLoad();
+            refreshStatus(restore);
+          });
         });
         controls.appendChild(clearBtn);
       }
       const revoke = el('button', 'danger sm', 'Revoke');
       revoke.type = 'button';
       revoke.addEventListener('click', () => {
-        chrome.runtime.sendMessage({ type: 'popup.revokeConsent', origin: item.origin }, () => refreshStatus());
+        const restore = setButtonLoading(revoke, true, 'Revoking…');
+        beginLoad();
+        chrome.runtime.sendMessage({ type: 'popup.revokeConsent', origin: item.origin }, () => {
+          endLoad();
+          refreshStatus(restore);
+        });
       });
       controls.appendChild(revoke);
       top.appendChild(controls);
@@ -238,23 +317,46 @@ function renderStatus(state: PopupState): void {
   }
 }
 
-function refreshStatus(): void {
+function refreshStatus(onDone?: () => void): void {
+  if (!loadedTabs.has('status')) {
+    const activeBox = document.getElementById('active-site')!;
+    activeBox.replaceChildren(el('h2', undefined, 'Current Site'));
+    const skel = el('div');
+    renderSkeletonRows(skel, 1);
+    activeBox.appendChild(skel);
+    renderSkeletonRows(document.getElementById('agent-list')!, 2, true);
+    renderSkeletonRows(document.getElementById('consent-list')!, 1, true);
+  }
+  beginLoad();
   chrome.runtime.sendMessage({ type: 'popup.state' }, (resp) => {
+    endLoad();
+    loadedTabs.add('status');
     if (resp && typeof resp === 'object' && 'ok' in resp) {
       renderStatus(resp as PopupState);
     }
+    onDone?.();
   });
 }
 
-function refreshInstalled(): void {
+function refreshInstalled(onDone?: () => void): void {
+  if (!loadedTabs.has('installed')) {
+    renderSkeletonRows(document.getElementById('installed-skills')!, 2, true);
+    renderSkeletonRows(document.getElementById('installed-mcp')!, 2, true);
+  }
+  beginLoad();
   chrome.runtime.sendMessage({ type: 'popup.installed' }, (resp) => {
+    endLoad();
+    loadedTabs.add('installed');
     const r = resp as {
       ok?: boolean;
       skills?: LockedSkillItem[];
       servers?: LockedMcpItem[];
       errorBanner?: ErrorBannerData | null;
     };
-    renderBanner(r?.errorBanner, () => refreshInstalled());
+    renderBanner(r?.errorBanner, (retryBtn) => {
+      const restore = setButtonLoading(retryBtn, true, 'Retrying…');
+      refreshInstalled(restore);
+    });
     const skillsList = document.getElementById('installed-skills')!;
     skillsList.replaceChildren();
     const skills = r?.skills ?? [];
@@ -267,9 +369,14 @@ function refreshInstalled(): void {
         const rm = el('button', 'danger sm', 'Remove');
         rm.type = 'button';
         rm.addEventListener('click', () => {
+          const restore = setButtonLoading(rm, true, 'Removing…');
+          beginLoad();
           chrome.runtime.sendMessage(
             { type: 'popup.removeSkill', id: s.id, scope: s.scope, agentId: s.agentId },
-            () => refreshInstalled(),
+            () => {
+              endLoad();
+              refreshInstalled(restore);
+            },
           );
         });
         li.appendChild(rm);
@@ -290,20 +397,32 @@ function refreshInstalled(): void {
         const rm = el('button', 'danger sm', 'Remove');
         rm.type = 'button';
         rm.addEventListener('click', () => {
+          const restore = setButtonLoading(rm, true, 'Removing…');
+          beginLoad();
           chrome.runtime.sendMessage(
             { type: 'popup.removeMcp', name: m.name, scope: m.scope, agentId: m.agentId },
-            () => refreshInstalled(),
+            () => {
+              endLoad();
+              refreshInstalled(restore);
+            },
           );
         });
         li.appendChild(rm);
         mcpList.appendChild(li);
       }
     }
+    onDone?.();
   });
 }
 
 function refreshAudit(): void {
+  if (!loadedTabs.has('audit')) {
+    renderSkeletonRows(document.getElementById('audit-list')!, 3, true);
+  }
+  beginLoad();
   chrome.runtime.sendMessage({ type: 'popup.audit' }, (resp) => {
+    endLoad();
+    loadedTabs.add('audit');
     const r = resp as { ok?: boolean; entries?: AuditEntry[] };
     const list = document.getElementById('audit-list')!;
     list.replaceChildren();

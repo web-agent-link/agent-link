@@ -44,34 +44,47 @@ test('Phase 1 E2E: spawned agentlink-host handles real binary stdin/stdout frami
     stderr += c.toString('utf8');
   });
 
-  const done = waitForCount(4);
-  child.stdin.write(encodeFrame(makeRequest('e1', 'ping')));
-  child.stdin.write(encodeFrame(makeRequest('e2', 'health')));
-  child.stdin.write(encodeFrame(makeRequest('e3', 'agents.list')));
-  child.stdin.write(encodeFrame({ bad: 'payload' }));
+  try {
+    const done = waitForCount(4);
+    child.stdin.write(encodeFrame(makeRequest('e1', 'ping')));
+    child.stdin.write(encodeFrame(makeRequest('e2', 'health')));
+    child.stdin.write(encodeFrame(makeRequest('e3', 'agents.list')));
+    child.stdin.write(encodeFrame({ bad: 'payload' }));
 
-  await done;
+    await done;
 
-  const r1 = responses.get('e1') as { ok: boolean; data?: { protocol: string } };
-  assert.equal(r1.ok, true);
-  assert.equal(r1.data?.protocol, 'v1');
+    const r1 = responses.get('e1') as { ok: boolean; data?: { protocol: string } };
+    assert.equal(r1.ok, true);
+    assert.equal(r1.data?.protocol, 'v1');
 
-  const r2 = responses.get('e2') as { ok: boolean; data?: HealthInfo };
-  assert.equal(r2.ok, true);
-  assert.equal(r2.data?.engine, 'ts');
+    const r2 = responses.get('e2') as { ok: boolean; data?: HealthInfo };
+    assert.equal(r2.ok, true);
+    assert.equal(r2.data?.engine, 'ts');
 
-  const r3 = responses.get('e3') as { ok: boolean; data?: { agents: AgentInfo[] } };
-  assert.equal(r3.ok, true);
-  assert.ok(Array.isArray(r3.data?.agents));
-  // Ensure at least the known local CLI agents are detected on this dev machine
-  const detectedIds = r3.data!.agents.map((a) => a.id);
-  assert.ok(detectedIds.includes('claude'), `Expected claude in detected agents: ${detectedIds.join(',')}`);
+    const r3 = responses.get('e3') as { ok: boolean; data?: { agents: AgentInfo[] } };
+    assert.equal(r3.ok, true);
+    assert.ok(Array.isArray(r3.data?.agents));
+    // Validate schema of any detected agents (CI runners may not have local CLIs installed)
+    for (const agent of r3.data!.agents) {
+      assert.equal(typeof agent.id, 'string');
+      assert.equal(typeof agent.label, 'string');
+      assert.equal(typeof agent.available, 'boolean');
+    }
+    if (process.env.AGENTLINK_EXPECT_CLAUDE === '1') {
+      const detectedIds = r3.data!.agents.map((a) => a.id);
+      assert.ok(detectedIds.includes('claude'), `Expected claude in detected agents: ${detectedIds.join(',')}`);
+    }
 
-  // Close stdin and confirm clean zero-daemon exit
-  const exitCode = await new Promise<number | null>((resolve) => {
-    child.on('close', resolve);
-    child.stdin.end();
-  });
-  assert.equal(exitCode, 0, `host stderr: ${stderr}`);
-  assert.equal(stderr.trim(), '', 'stdout/stderr should stay quiet during normal operation');
+    // Close stdin and confirm clean zero-daemon exit
+    const exitCode = await new Promise<number | null>((resolve) => {
+      child.on('close', resolve);
+      child.stdin.end();
+    });
+    assert.equal(exitCode, 0, `host stderr: ${stderr}`);
+    assert.equal(stderr.trim(), '', 'stdout/stderr should stay quiet during normal operation');
+  } finally {
+    if (!child.killed && child.exitCode === null) {
+      child.kill();
+    }
+  }
 });

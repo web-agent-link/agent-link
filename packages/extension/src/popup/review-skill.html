@@ -14,7 +14,15 @@
       <span id="agent-badge" class="badge"></span>
     </header>
 
-    <div id="content" class="card">Loading…</div>
+    <div id="progress-bar" class="m3-progress active" role="progressbar" aria-label="Loading review details"></div>
+
+    <div id="content" class="card" aria-busy="true">
+      <div class="skeleton-group">
+        <div class="skeleton-line w-md"></div>
+        <div class="skeleton-line w-lg"></div>
+        <div class="skeleton-line w-sm"></div>
+      </div>
+    </div>
 
     <section class="card">
       <h2>Install Scope</h2>

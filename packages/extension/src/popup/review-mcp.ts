@@ -32,11 +32,29 @@ const params = new URLSearchParams(window.location.search);
 const reviewId = params.get('id') ?? '';
 const contentBox = document.getElementById('content')!;
 const agentBadge = document.getElementById('agent-badge')!;
+const progressBar = document.getElementById('progress-bar')!;
 const approveBtn = document.getElementById('approve') as HTMLButtonElement;
+const denyBtn = document.getElementById('deny') as HTMLButtonElement;
 const stdioOpt = document.getElementById('stdio-opt')!;
 const allowStdioBox = document.getElementById('allow-stdio') as HTMLInputElement;
 
+approveBtn.disabled = true;
+
+function setProgress(active: boolean): void {
+  progressBar.classList.toggle('active', active);
+  progressBar.setAttribute('aria-hidden', active ? 'false' : 'true');
+}
+
 function sendDecision(approved: boolean): void {
+  const btn = approved ? approveBtn : denyBtn;
+  approveBtn.disabled = true;
+  denyBtn.disabled = true;
+  btn.classList.add('is-loading');
+  btn.setAttribute('aria-busy', 'true');
+  const spinner = el('span', 'btn-spinner');
+  spinner.setAttribute('aria-hidden', 'true');
+  btn.replaceChildren(spinner, document.createTextNode(approved ? 'Approving…' : 'Denying…'));
+  setProgress(true);
   const checked = document.querySelector<HTMLInputElement>('input[name="scope"]:checked');
   chrome.runtime.sendMessage(
     {
@@ -52,16 +70,20 @@ function sendDecision(approved: boolean): void {
   );
 }
 
-document.getElementById('deny')!.addEventListener('click', () => sendDecision(false));
+denyBtn.addEventListener('click', () => sendDecision(false));
 approveBtn.addEventListener('click', () => sendDecision(true));
 
 chrome.runtime.sendMessage({ type: 'review.get', id: reviewId }, (resp) => {
+  setProgress(false);
+  contentBox.removeAttribute('aria-busy');
   const r = resp as { ok?: boolean; data?: McpReviewData; error?: string };
   if (!r?.ok || !r.data) {
     contentBox.textContent = r?.error ?? 'Unable to load review request.';
     approveBtn.disabled = true;
     return;
   }
+
+  approveBtn.disabled = false;
 
   const { origin, review, errors } = r.data;
   agentBadge.textContent = review.agentId;
