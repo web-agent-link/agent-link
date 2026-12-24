@@ -203,6 +203,10 @@ test('router cancels an in-flight mock process cleanly', async () => {
   const sent: HostOutboundMessage[] = [];
   let cancelCalled = false;
   let resolveDone!: (v: { exitCode: number; timedOut: boolean; cancelled: boolean }) => void;
+  let resolveStarted!: (runId: string) => void;
+  const startedPromise = new Promise<string>((resolve) => {
+    resolveStarted = resolve;
+  });
 
   const router = new NativeHostRouter({
     agentlinkHome: path.join(root, '.agentlink-test'),
@@ -216,6 +220,9 @@ test('router cancels an in-flight mock process cleanly', async () => {
     },
     send(_id, msg) {
       sent.push(msg);
+      if (isStreamEventEnvelope(msg) && msg.event.type === 'run_started') {
+        resolveStarted(msg.event.runId);
+      }
     },
     resolveExecFn: () => ({ executable: process.execPath, baseArgs: [], originalPath: 'mock' }),
     spawnFn: () => ({
@@ -232,20 +239,68 @@ test('router cancels an in-flight mock process cleanly', async () => {
 
   try {
     const runPromise = router.handleMessage(makeRequest('c1', 'chat.stream', { agentId: 'claude', sessionId: 's_lock', prompt: 'long' }));
-    const started = sent.find((m) => isStreamEventEnvelope(m) && m.event.type === 'run_started');
-    assert.ok(started && isStreamEventEnvelope(started) && started.event.type === 'run_started');
 
-    // Second concurrent run on the same session must be rejected by the per-session lock
+    // Second concurrent run on the same session must be rejected immediately by the per-session lock
     await router.handleMessage(makeRequest('c_dup', 'chat.stream', { agentId: 'claude', sessionId: 's_lock', prompt: 'overlap' }));
     const dupResp = sent.find((m) => isResponseEnvelope(m) && m.id === 'c_dup');
     assert.ok(dupResp && isResponseEnvelope(dupResp) && !dupResp.ok && dupResp.error?.code === 'CONCURRENCY_LIMIT');
 
-    await router.handleMessage(makeRequest('c2', 'run.cancel', { runId: started.event.runId }));
+    const runId = await startedPromise;
+    await router.handleMessage(makeRequest('c2', 'run.cancel', { runId }));
     await runPromise;
 
     assert.equal(cancelCalled, true);
     assert.ok(sent.some((m) => isStreamEventEnvelope(m) && m.event.type === 'error' && m.event.code === 'USER_CANCELLED'));
     assert.equal(router.activeRunCount, 0);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('router resolves adapter.command instead of adapter.id for cursor, kiro, and custom agents', async () => {
+  const root = makeTempDir('agentlink-cmd-');
+  const sent: HostOutboundMessage[] = [];
+  const lookedUpCommands: string[] = [];
+
+  const router = new NativeHostRouter({
+    agentlinkHome: path.join(root, '.agentlink-test'),
+    config: {
+      allowedWorkspaces: [root],
+      allowUnsafeModes: false,
+      allowStdioMcp: false,
+      maxConcurrentRuns: 2,
+      runTimeoutMs: 10_000,
+      customAgents: [
+        { id: 'my-agent', label: 'My Agent', command: 'my-agent-bin', argsTemplate: ['{prompt}'] },
+      ],
+    },
+    send(_id, msg) {
+      sent.push(msg);
+    },
+    resolveExecFn(cmd) {
+      lookedUpCommands.push(cmd);
+      if (cmd === 'cursor-agent' || cmd === 'kiro-cli' || cmd === 'my-agent-bin') {
+        return { executable: process.execPath, baseArgs: [], originalPath: `/bin/${cmd}` };
+      }
+      return null;
+    },
+    spawnFn: () => ({
+      pid: 4242,
+      cancel() {},
+      done: Promise.resolve({ exitCode: 0, timedOut: false, cancelled: false }),
+    }),
+  });
+
+  try {
+    await router.handleMessage(makeRequest('rc1', 'chat.stream', { agentId: 'cursor', prompt: 'hi' }));
+    await router.handleMessage(makeRequest('rc2', 'chat.stream', { agentId: 'kiro', prompt: 'hi' }));
+    await router.handleMessage(makeRequest('rc3', 'chat.stream', { agentId: 'my-agent', prompt: 'hi' }));
+
+    assert.deepEqual(lookedUpCommands, ['cursor-agent', 'kiro-cli', 'my-agent-bin']);
+    for (const reqId of ['rc1', 'rc2', 'rc3']) {
+      const resp = sent.find((m) => isResponseEnvelope(m) && m.id === reqId);
+      assert.ok(resp && isResponseEnvelope(resp) && resp.ok === true, `expected ${reqId} to succeed`);
+    }
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

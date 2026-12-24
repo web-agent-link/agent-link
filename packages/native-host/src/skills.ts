@@ -17,6 +17,8 @@ import {
 } from '@web-agent-link/core-engine';
 import {
   LockfileStore,
+  ORIGIN_KEY_RE,
+  SESSION_KEY_RE,
   assertNoSymlinkInSubpath,
   isPathInsideRoot,
   resolveAllowedWorkspace,
@@ -42,6 +44,7 @@ export interface SkillRemoveRequest {
   id: string;
   scope?: Scope;
   agentId?: AgentId;
+  sessionKey?: string;
 }
 
 export interface SkillManagerOptions {
@@ -85,7 +88,7 @@ export class SkillManager {
 
     if (scope === 'session') {
       const sessionId = req.sessionId || `s_${crypto.randomBytes(6).toString('hex')}`;
-      if (!/^[a-zA-Z0-9_-]{1,64}$/.test(sessionId)) {
+      if (!SESSION_KEY_RE.test(sessionId)) {
         throw new SkillError('INVALID_REQUEST', `Invalid sessionId '${sessionId}'`);
       }
       const root = path.join(this.opts.agentlinkHome, 'sessions');
@@ -215,7 +218,13 @@ export class SkillManager {
 
     const lock = this.opts.lockfile.read();
     lock.skills = lock.skills.filter(
-      (s) => !(s.id === record.id && s.scope === record.scope && s.agentId === record.agentId),
+      (s) =>
+        !(
+          s.id === record.id &&
+          s.scope === record.scope &&
+          s.agentId === record.agentId &&
+          (record.scope !== 'session' || s.sessionId === record.sessionId)
+        ),
     );
     lock.skills.push(record);
     this.opts.lockfile.write(lock);
@@ -229,7 +238,8 @@ export class SkillManager {
       (s) =>
         s.id === req.id &&
         (req.scope ? s.scope === req.scope : true) &&
-        (req.agentId ? s.agentId === req.agentId : true),
+        (req.agentId ? s.agentId === req.agentId : true) &&
+        (req.sessionKey && s.scope === 'session' ? s.sessionId === req.sessionKey : true),
     );
     if (idx === -1) {
       throw new SkillError('NOT_INSTALLED', `Skill '${req.id}' is not managed by AgentLink`);
@@ -249,15 +259,44 @@ export class SkillManager {
     return { removed: true, targetPath: rec.targetPath };
   }
 
-  cleanupSessionSkills(sessionId: string): number {
-    if (!/^[a-zA-Z0-9_-]{1,64}$/.test(sessionId)) return 0;
-    const sessionDir = path.join(this.opts.agentlinkHome, 'sessions', sessionId);
+  getSessionSkillsDir(sessionKey: string): string | null {
+    if (!SESSION_KEY_RE.test(sessionKey)) return null;
+    const dir = path.join(this.opts.agentlinkHome, 'sessions', sessionKey, 'skills');
+    return fs.existsSync(dir) ? dir : null;
+  }
+
+  cleanupSessionSkills(sessionKey: string): number {
+    if (!SESSION_KEY_RE.test(sessionKey)) return 0;
+    const sessionDir = path.join(this.opts.agentlinkHome, 'sessions', sessionKey);
     if (fs.existsSync(sessionDir)) {
       fs.rmSync(sessionDir, { recursive: true, force: true });
     }
     const lock = this.opts.lockfile.read();
     const before = lock.skills.length;
-    lock.skills = lock.skills.filter((s) => s.sessionId !== sessionId);
+    lock.skills = lock.skills.filter((s) => s.sessionId !== sessionKey);
+    if (lock.skills.length !== before) {
+      this.opts.lockfile.write(lock);
+    }
+    return before - lock.skills.length;
+  }
+
+  cleanupOriginSkills(originKey: string): number {
+    if (!ORIGIN_KEY_RE.test(originKey)) return 0;
+    const prefix = `${originKey}__`;
+    const sessionsRoot = path.join(this.opts.agentlinkHome, 'sessions');
+    if (fs.existsSync(sessionsRoot)) {
+      for (const entry of fs.readdirSync(sessionsRoot, { withFileTypes: true })) {
+        if (!entry.isDirectory() || !entry.name.startsWith(prefix)) continue;
+        try {
+          fs.rmSync(path.join(sessionsRoot, entry.name), { recursive: true, force: true });
+        } catch {
+          // Ignore transient cleanup failures.
+        }
+      }
+    }
+    const lock = this.opts.lockfile.read();
+    const before = lock.skills.length;
+    lock.skills = lock.skills.filter((s) => !(s.sessionId && s.sessionId.startsWith(prefix)));
     if (lock.skills.length !== before) {
       this.opts.lockfile.write(lock);
     }

@@ -60,6 +60,7 @@ test('SessionStore persists resume IDs across router restarts without raw transc
         mcpNames: ['quant-ro'],
       }),
     );
+    await router1.flush();
 
     // Second brand-new host instance simulates restart -> MUST resume cli_resume_777
     const router2 = new NativeHostRouter({
@@ -129,7 +130,7 @@ test('sweepStaleSessionDirs removes expired session dirs and prunes lockfile whi
   }
 });
 
-test('RotatingLogger redacts secrets and rotates files at maxBytes', () => {
+test('RotatingLogger redacts secrets and rotates files at maxBytes', async () => {
   const dir = tempDir('al-log-');
   try {
     const raw =
@@ -149,6 +150,7 @@ test('RotatingLogger redacts secrets and rotates files at maxBytes', () => {
     for (let i = 0; i < 8; i++) {
       logger.info(`entry ${i}: Bearer secret-token-value-1234567890 ${'x'.repeat(40)}`);
     }
+    await logger.flush();
     assert.equal(fs.existsSync(logFile), true);
     assert.equal(fs.existsSync(`${logFile}.1`), true);
     assert.equal(fs.existsSync(`${logFile}.2`), true);

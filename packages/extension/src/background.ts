@@ -40,17 +40,40 @@ import {
   importDekFromBase64,
   importDekKey,
 } from './core/secret-envelope.js';
+import { createOriginKeyResolver, generateOriginSaltBase64 } from './core/origin-key.js';
 
 const CONSENT_STORAGE_KEY = 'agentlink.consents.v1';
 const AUDIT_STORAGE_KEY = 'agentlink.audit.v1';
 const CACHE_STORAGE_KEY = 'agentlink.cache.v1';
 const DEKS_STORAGE_KEY = 'agentlink.deks.v1';
+const ORIGIN_SALT_STORAGE_KEY = 'agentlink.originSalt.v1';
 const EXT_VERSION = '0.2.0';
 const coreEngine = createTsCoreEngine();
 const originCache = new OriginCacheManager();
 const dekMemoryCache = new Map<string, CryptoKey>();
+let originSaltLoadPromise: Promise<string> | null = null;
 let lastHostError: string | null = null;
 let approvalSeq = 0;
+
+function loadOrCreateOriginSalt(): Promise<string> {
+  if (originSaltLoadPromise) return originSaltLoadPromise;
+  originSaltLoadPromise = (async () => {
+    const res = await chrome.storage.local.get(ORIGIN_SALT_STORAGE_KEY);
+    const existing = res[ORIGIN_SALT_STORAGE_KEY];
+    if (typeof existing === 'string' && existing.length > 0) {
+      return existing;
+    }
+    const created = generateOriginSaltBase64();
+    await chrome.storage.local.set({ [ORIGIN_SALT_STORAGE_KEY]: created });
+    return created;
+  })().catch((err) => {
+    originSaltLoadPromise = null;
+    throw err;
+  });
+  return originSaltLoadPromise;
+}
+
+const originKeyResolver = createOriginKeyResolver(loadOrCreateOriginSalt);
 
 function enforceTrustedStorageAccess(): void {
   try {
@@ -491,6 +514,7 @@ const router = new BridgeRouter({
   setLastHostError: (err) => {
     lastHostError = err;
   },
+  getOriginKey: (origin) => originKeyResolver.get(origin),
   onConsentRequested: (origin) => openConsentWindow(origin),
   requestSkillApproval,
   requestMcpApproval,

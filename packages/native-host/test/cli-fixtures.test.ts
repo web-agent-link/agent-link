@@ -48,10 +48,11 @@ test('CLI fixture: codex exec --json thread_id, command_execution, and agent_mes
   assert.ok(events.some((e) => e.type === 'delta' && e.text === 'Done!\n'));
 });
 
-test('CLI fixture: copilot --output-format json deltas, full message, and plain text fallback', () => {
+test('CLI fixture: copilot --output-format json deltas, deduplicated full message, and plain text fallback', () => {
   const events = collectEvents('copilot', [
     JSON.stringify({ sessionId: 'cp_42', type: 'assistant.message_delta', data: { deltaContent: 'Hi ' } }),
-    JSON.stringify({ type: 'assistant.message', data: { content: 'there!' } }),
+    JSON.stringify({ type: 'assistant.message_delta', data: { deltaContent: 'there!' } }),
+    JSON.stringify({ type: 'assistant.message', data: { content: 'Hi there!' } }),
     JSON.stringify({ text: ' trailing' }),
   ]);
 

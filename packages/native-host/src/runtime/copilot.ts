@@ -23,7 +23,9 @@ export function buildCopilotArgs(req: NormalizedRunRequest): Omit<BuiltCommand, 
   if (opts?.allowAll && req.allowUnsafeModes) {
     args.push('--allow-all');
   }
-  if (opts?.additionalMcpConfig) {
+  if (req.mcpConfigFile) {
+    args.push('--additional-mcp-config', `@${req.mcpConfigFile}`);
+  } else if (opts?.additionalMcpConfig) {
     args.push('--additional-mcp-config', JSON.stringify(opts.additionalMcpConfig));
   }
 
@@ -35,6 +37,8 @@ export function createCopilotStreamParser(
   sessionId: string,
 ): LineStreamParser {
   const toolNamesById = new Map<string, string>();
+  const streamedMessageIds = new Set<string>();
+  let sawMessageDelta = false;
 
   return {
     pushStdoutLine(line: string) {
@@ -62,15 +66,30 @@ export function createCopilotStreamParser(
           emit({ type: 'session', sessionId, agentSessionId });
         }
 
+        const messageId = typeof data?.messageId === 'string' ? data.messageId : undefined;
+
         if (obj.type === 'assistant.message_delta' && typeof data?.deltaContent === 'string') {
+          sawMessageDelta = true;
+          if (messageId) streamedMessageIds.add(messageId);
           emit({ type: 'delta', text: data.deltaContent });
           return;
         }
         if (obj.type === 'assistant.message' && typeof data?.content === 'string') {
-          emit({ type: 'delta', text: data.content });
+          const alreadyStreamed = messageId
+            ? streamedMessageIds.has(messageId)
+            : sawMessageDelta;
+          if (!alreadyStreamed) {
+            emit({ type: 'delta', text: data.content });
+          }
+          if (messageId) {
+            streamedMessageIds.delete(messageId);
+          } else {
+            sawMessageDelta = false;
+          }
           return;
         }
         if (obj.type === 'tool.execution_start') {
+          sawMessageDelta = false;
           const toolUseId = typeof data?.toolCallId === 'string' ? data.toolCallId : undefined;
           const name =
             typeof data?.toolName === 'string'
@@ -109,6 +128,8 @@ export function createCopilotStreamParser(
           return;
         }
         if (obj.type === 'assistant.task_complete' || obj.type === 'assistant.turn_end') {
+          sawMessageDelta = false;
+          streamedMessageIds.clear();
           emit({ type: 'result_meta', isError: false });
           return;
         }

@@ -55,6 +55,14 @@ async function main(): Promise<void> {
 
   resetIdleTimer();
 
+  let shuttingDown = false;
+  const shutdown = (exitCode = 0) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    router.cancelAll();
+    void Promise.allSettled([router.flush(), logger.flush()]).finally(() => process.exit(exitCode));
+  };
+
   process.stdin.on('data', (chunk: Buffer) => {
     resetIdleTimer();
     try {
@@ -66,24 +74,20 @@ async function main(): Promise<void> {
       }
     } catch (err) {
       logger.error(`frame decode error: ${err instanceof Error ? err.message : String(err)}`);
-      router.cancelAll();
-      process.exit(1);
+      shutdown(1);
     }
   });
 
   process.stdin.on('end', () => {
-    router.cancelAll();
-    process.exit(0);
+    shutdown(0);
   });
 
   process.on('SIGTERM', () => {
-    router.cancelAll();
-    process.exit(0);
+    shutdown(0);
   });
 
   process.on('SIGINT', () => {
-    router.cancelAll();
-    process.exit(0);
+    shutdown(0);
   });
 }
 

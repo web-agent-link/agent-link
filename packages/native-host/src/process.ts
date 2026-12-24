@@ -1,5 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import readline from 'node:readline';
+
+export const MAX_STDIO_LINE_BYTES = 16 * 1024 * 1024; // 16 MiB
 
 export interface SpawnSpec {
   executable: string;
@@ -16,6 +17,110 @@ export interface RunningProcess {
   pid: number | undefined;
   cancel: () => void;
   done: Promise<{ exitCode: number; timedOut: boolean; cancelled: boolean }>;
+}
+
+function decodeLineBuffer(buf: Buffer): string {
+  const end = buf.length > 0 && buf[buf.length - 1] === 0x0d ? buf.length - 1 : buf.length;
+  return end === 0 ? '' : buf.toString('utf8', 0, end);
+}
+
+/**
+ * Splits a readable byte stream strictly on LF (0x0A), trimming an optional trailing CR (0x0D).
+ * Unlike Node's `readline`, Unicode U+2028/U+2029 inside valid NDJSON strings are never split.
+ */
+export function attachLineScanner(
+  stream: NodeJS.ReadableStream,
+  onLine: (line: string) => void,
+  options?: { maxLineBytes?: number; onOverflow?: (maxBytes: number) => void },
+): { close: () => void } {
+  const maxLineBytes = options?.maxLineBytes ?? MAX_STDIO_LINE_BYTES;
+  let pending: Buffer[] = [];
+  let pendingBytes = 0;
+  let droppingOversized = false;
+  let closed = false;
+
+  const flushPendingAsLine = () => {
+    if (pendingBytes === 0 && pending.length === 0) {
+      onLine('');
+      return;
+    }
+    const combined = pending.length === 1 ? pending[0]! : Buffer.concat(pending, pendingBytes);
+    pending = [];
+    pendingBytes = 0;
+    onLine(decodeLineBuffer(combined));
+  };
+
+  const onData = (raw: Buffer | string) => {
+    if (closed) return;
+    const chunk = typeof raw === 'string' ? Buffer.from(raw, 'utf8') : raw;
+    let offset = 0;
+
+    while (offset < chunk.length) {
+      const nlIdx = chunk.indexOf(0x0a, offset);
+      if (nlIdx === -1) {
+        if (!droppingOversized) {
+          const tail = chunk.subarray(offset);
+          if (pendingBytes + tail.length > maxLineBytes) {
+            pending = [];
+            pendingBytes = 0;
+            droppingOversized = true;
+            options?.onOverflow?.(maxLineBytes);
+          } else {
+            pending.push(Buffer.from(tail));
+            pendingBytes += tail.length;
+          }
+        }
+        return;
+      }
+
+      if (droppingOversized) {
+        droppingOversized = false;
+        offset = nlIdx + 1;
+        continue;
+      }
+
+      const slice = chunk.subarray(offset, nlIdx);
+      if (pendingBytes === 0) {
+        if (slice.length > maxLineBytes) {
+          options?.onOverflow?.(maxLineBytes);
+        } else {
+          onLine(decodeLineBuffer(slice));
+        }
+      } else if (pendingBytes + slice.length > maxLineBytes) {
+        pending = [];
+        pendingBytes = 0;
+        options?.onOverflow?.(maxLineBytes);
+      } else {
+        if (slice.length > 0) {
+          pending.push(Buffer.from(slice));
+          pendingBytes += slice.length;
+        }
+        flushPendingAsLine();
+      }
+      offset = nlIdx + 1;
+    }
+  };
+
+  const onEnd = () => {
+    if (closed) return;
+    if (!droppingOversized && pendingBytes > 0) {
+      flushPendingAsLine();
+    }
+    close();
+  };
+
+  const close = () => {
+    if (closed) return;
+    closed = true;
+    pending = [];
+    pendingBytes = 0;
+    stream.off('data', onData);
+    stream.off('end', onEnd);
+  };
+
+  stream.on('data', onData);
+  stream.on('end', onEnd);
+  return { close };
 }
 
 export function killProcessTree(child: ChildProcess): void {
@@ -73,11 +178,12 @@ export function spawnSafeProcess(spec: SpawnSpec): RunningProcess {
     child.stdin.end();
   }
 
-  const outRl = readline.createInterface({ input: child.stdout });
-  const errRl = readline.createInterface({ input: child.stderr });
-
-  outRl.on('line', (line) => spec.onStdoutLine(line));
-  errRl.on('line', (line) => spec.onStderrLine(line));
+  const outScanner = attachLineScanner(child.stdout, (line) => spec.onStdoutLine(line), {
+    onOverflow: (maxBytes) => spec.onStderrLine(`Dropped stdout line exceeding ${maxBytes} bytes`),
+  });
+  const errScanner = attachLineScanner(child.stderr, (line) => spec.onStderrLine(line), {
+    onOverflow: (maxBytes) => spec.onStderrLine(`Dropped stderr line exceeding ${maxBytes} bytes`),
+  });
 
   const done = new Promise<{ exitCode: number; timedOut: boolean; cancelled: boolean }>((resolve) => {
     let settled = false;
@@ -85,8 +191,8 @@ export function spawnSafeProcess(spec: SpawnSpec): RunningProcess {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      outRl.close();
-      errRl.close();
+      outScanner.close();
+      errScanner.close();
       resolve({ exitCode: code, timedOut, cancelled });
     };
 

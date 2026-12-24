@@ -382,7 +382,7 @@ export class AgentLinkClient {
     options.signal?.addEventListener('abort', onAbort, { once: true });
     try {
       return await this.call('chat.stream', req, 0, (event) => {
-        if (event.type === 'run_started') {
+        if (event.type === 'run_queued' || event.type === 'run_started') {
           activeRunId = event.runId;
           if (options.signal?.aborted) {
             void this.cancelRun(event.runId).catch(() => {});

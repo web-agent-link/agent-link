@@ -1,7 +1,25 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import type { AgentId, Scope, WorkspaceInfo } from '@web-agent-link/protocol';
+import { ORIGIN_KEY_RE, type AgentId, type Scope, type WorkspaceInfo } from '@web-agent-link/protocol';
+
+export { ORIGIN_KEY_RE };
+export const SESSION_KEY_RE = /^[a-zA-Z0-9_-]{1,128}$/;
+
+export function deriveSessionKey(originKey: string | undefined, sessionId: string): string {
+  if (!SESSION_KEY_RE.test(sessionId)) {
+    throw new Error(`Invalid sessionId '${sessionId}'`);
+  }
+  if (!originKey) return sessionId;
+  if (!ORIGIN_KEY_RE.test(originKey)) {
+    throw new Error(`Invalid originKey '${originKey}'`);
+  }
+  const combined = `${originKey}__${sessionId}`;
+  if (!SESSION_KEY_RE.test(combined)) {
+    throw new Error(`Derived sessionKey exceeds 128 characters`);
+  }
+  return combined;
+}
 
 export interface HostConfig {
   allowedWorkspaces: string[];
@@ -63,6 +81,35 @@ export function loadHostConfig(defaultCwd = process.cwd(), homeDir = resolveAgen
 
 export function resolveSafeRealPath(targetPath: string): string {
   return fs.realpathSync(path.resolve(targetPath));
+}
+
+const REALPATH_CACHE_TTL_MS = 15_000;
+const MAX_REALPATH_CACHE_ENTRIES = 256;
+const realpathCache = new Map<string, { real: string; expiresAt: number }>();
+
+export function clearRealpathCache(): void {
+  realpathCache.clear();
+}
+
+export async function resolveSafeRealPathAsync(targetPath: string): Promise<string> {
+  const abs = path.resolve(targetPath);
+  const now = Date.now();
+  const cached = realpathCache.get(abs);
+  if (cached && cached.expiresAt > now) {
+    return cached.real;
+  }
+  try {
+    const real = await fs.promises.realpath(abs);
+    if (realpathCache.size >= MAX_REALPATH_CACHE_ENTRIES && !realpathCache.has(abs)) {
+      const oldestKey = realpathCache.keys().next().value;
+      if (oldestKey !== undefined) realpathCache.delete(oldestKey);
+    }
+    realpathCache.set(abs, { real, expiresAt: now + REALPATH_CACHE_TTL_MS });
+    return real;
+  } catch (err) {
+    realpathCache.delete(abs);
+    throw err;
+  }
 }
 
 export function isPathInsideRoot(candidatePath: string, rootPath: string): boolean {
@@ -129,6 +176,31 @@ export function resolveAllowedWorkspace(
   return realCandidate;
 }
 
+export async function resolveAllowedWorkspaceAsync(
+  requestedCwd: string | undefined,
+  allowedRoots: string[],
+): Promise<string> {
+  const settled = await Promise.allSettled(allowedRoots.map((r) => resolveSafeRealPathAsync(r)));
+  const realRoots: string[] = [];
+  for (const res of settled) {
+    if (res.status === 'fulfilled') {
+      realRoots.push(res.value);
+    }
+  }
+  if (!realRoots.length) {
+    throw new Error('No valid allowlisted workspaces exist');
+  }
+  if (!requestedCwd) {
+    return realRoots[0]!;
+  }
+  const realCandidate = await resolveSafeRealPathAsync(requestedCwd);
+  const matched = realRoots.some((root) => isPathInsideRoot(realCandidate, root));
+  if (!matched) {
+    throw new Error(`Requested cwd '${requestedCwd}' is outside allowlisted workspaces`);
+  }
+  return realCandidate;
+}
+
 export function listAllowedWorkspaces(allowedRoots: string[]): WorkspaceInfo[] {
   const out: WorkspaceInfo[] = [];
   const seen = new Set<string>();
@@ -167,6 +239,7 @@ export interface LockedMcpRecord {
   scope: Scope;
   agentId: AgentId;
   transport: 'http' | 'sse' | 'stdio';
+  sessionKey?: string;
   targetPath?: string;
   url?: string;
   headerKeys: string[];

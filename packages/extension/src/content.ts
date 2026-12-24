@@ -3,39 +3,43 @@ import {
   PROTOCOL_VERSION,
   WINDOW_CHANNEL,
   isRequestEnvelope,
-  isStreamEventEnvelope,
   isWindowMessage,
   makeError,
   makeErrorResponse,
   makeRequest,
 } from '@web-agent-link/protocol';
+import { ContentRunTracker, estimateJsonByteLength } from './core/content-state.js';
 
 const PORT_NAME = 'agentlink-page-bridge';
 
 let pagePort: chrome.runtime.Port | null = null;
-const activeRunIds = new Set<string>();
+const tracker = new ContentRunTracker();
+
+function postToPage(message: unknown): void {
+  window.postMessage(
+    {
+      channel: WINDOW_CHANNEL,
+      direction: 'ext-to-page',
+      protocol: PROTOCOL_VERSION,
+      message,
+    },
+    window.location.origin,
+  );
+}
 
 function ensurePort(): chrome.runtime.Port {
   if (pagePort) return pagePort;
   const port = chrome.runtime.connect({ name: PORT_NAME });
   port.onMessage.addListener((msg) => {
-    if (isStreamEventEnvelope(msg)) {
-      if (msg.event.type === 'run_started') activeRunIds.add(msg.event.runId);
-      if (msg.event.type === 'done') activeRunIds.clear();
-    }
-    window.postMessage(
-      {
-        channel: WINDOW_CHANNEL,
-        direction: 'ext-to-page',
-        protocol: PROTOCOL_VERSION,
-        message: msg,
-      },
-      window.location.origin,
-    );
+    tracker.observeInbound(msg);
+    postToPage(msg);
   });
   port.onDisconnect.addListener(() => {
+    const reason = chrome.runtime.lastError?.message ?? 'Extension background disconnected';
     pagePort = null;
-    activeRunIds.clear();
+    for (const reqId of tracker.drainOnDisconnect()) {
+      postToPage(makeErrorResponse(reqId, makeError('DISCONNECTED', reason, true)));
+    }
   });
   pagePort = port;
   return port;
@@ -52,37 +56,17 @@ window.addEventListener('message', (event: MessageEvent) => {
       typeof payload === 'object' && payload !== null && 'id' in payload && typeof payload.id === 'string'
         ? payload.id
         : 'unknown';
-    window.postMessage(
-      {
-        channel: WINDOW_CHANNEL,
-        direction: 'ext-to-page',
-        protocol: PROTOCOL_VERSION,
-        message: makeErrorResponse(id, makeError('INVALID_REQUEST', 'Malformed AgentLink request')),
-      },
-      window.location.origin,
-    );
+    postToPage(makeErrorResponse(id, makeError('INVALID_REQUEST', 'Malformed AgentLink request')));
     return;
   }
 
-  let approxBytes = 0;
-  try {
-    approxBytes = JSON.stringify(payload).length;
-  } catch {
-    return;
-  }
+  const approxBytes = estimateJsonByteLength(payload, MAX_INBOUND_FRAME_BYTES);
   if (approxBytes > MAX_INBOUND_FRAME_BYTES) {
-    window.postMessage(
-      {
-        channel: WINDOW_CHANNEL,
-        direction: 'ext-to-page',
-        protocol: PROTOCOL_VERSION,
-        message: makeErrorResponse(payload.id, makeError('SIZE_LIMIT', 'Request exceeds maximum size limit')),
-      },
-      window.location.origin,
-    );
+    postToPage(makeErrorResponse(payload.id, makeError('SIZE_LIMIT', 'Request exceeds maximum size limit')));
     return;
   }
 
+  tracker.trackRequest(payload.id);
   try {
     ensurePort().postMessage(payload);
   } catch {
@@ -91,17 +75,12 @@ window.addEventListener('message', (event: MessageEvent) => {
     try {
       ensurePort().postMessage(payload);
     } catch (retryErr) {
-      window.postMessage(
-        {
-          channel: WINDOW_CHANNEL,
-          direction: 'ext-to-page',
-          protocol: PROTOCOL_VERSION,
-          message: makeErrorResponse(
-            payload.id,
-            makeError('DISCONNECTED', retryErr instanceof Error ? retryErr.message : 'Extension disconnected', true),
-          ),
-        },
-        window.location.origin,
+      tracker.untrackRequest(payload.id);
+      postToPage(
+        makeErrorResponse(
+          payload.id,
+          makeError('DISCONNECTED', retryErr instanceof Error ? retryErr.message : 'Extension disconnected', true),
+        ),
       );
     }
   }
@@ -109,7 +88,7 @@ window.addEventListener('message', (event: MessageEvent) => {
 
 window.addEventListener('beforeunload', () => {
   if (pagePort) {
-    for (const runId of activeRunIds) {
+    for (const runId of tracker.activeRunIds()) {
       try {
         pagePort.postMessage(makeRequest(`cancel_${runId}`, 'run.cancel', { runId }));
       } catch {
@@ -119,5 +98,5 @@ window.addEventListener('beforeunload', () => {
     pagePort.disconnect();
     pagePort = null;
   }
-  activeRunIds.clear();
+  tracker.clear();
 });

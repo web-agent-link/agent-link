@@ -74,15 +74,21 @@ test('BridgeRouter isolates two tabs streaming simultaneously and releases host 
   await router.handlePageMessage(tabA.port, makeRequest('reqA', 'chat.stream', { agentId: 'claude', prompt: 'A' }));
   await router.handlePageMessage(tabB.port, makeRequest('reqB', 'chat.stream', { agentId: 'codex', prompt: 'B' }));
 
-  hostCallbacks.onMessage({ id: 'reqA', kind: 'event', event: { type: 'delta', text: 'only-A' } });
-  hostCallbacks.onMessage({ id: 'reqB', kind: 'event', event: { type: 'delta', text: 'only-B' } });
-  hostCallbacks.onMessage(makeResponse('reqA', { done: true }));
-  hostCallbacks.onMessage(makeResponse('reqB', { done: true }));
+  const hostIdA = sentToHost[0]!.id;
+  const hostIdB = sentToHost[1]!.id;
+  assert.match(hostIdA, /^h_\d+$/);
+  assert.match(hostIdB, /^h_\d+$/);
+  assert.notEqual(hostIdA, hostIdB);
+
+  hostCallbacks.onMessage({ id: hostIdA, kind: 'event', event: { type: 'delta', text: 'only-A' } });
+  hostCallbacks.onMessage({ id: hostIdB, kind: 'event', event: { type: 'delta', text: 'only-B' } });
+  hostCallbacks.onMessage(makeResponse(hostIdA, { done: true }));
+  hostCallbacks.onMessage(makeResponse(hostIdB, { done: true }));
 
   assert.equal(tabA.received.length, 2);
-  assert.ok(isStreamEventEnvelope(tabA.received[0]) && tabA.received[0].event.type === 'delta' && tabA.received[0].event.text === 'only-A');
+  assert.ok(isStreamEventEnvelope(tabA.received[0]) && tabA.received[0].id === 'reqA' && tabA.received[0].event.type === 'delta' && tabA.received[0].event.text === 'only-A');
   assert.equal(tabB.received.length, 2);
-  assert.ok(isStreamEventEnvelope(tabB.received[0]) && tabB.received[0].event.type === 'delta' && tabB.received[0].event.text === 'only-B');
+  assert.ok(isStreamEventEnvelope(tabB.received[0]) && tabB.received[0].id === 'reqB' && tabB.received[0].event.type === 'delta' && tabB.received[0].event.text === 'only-B');
   assert.equal(hostDisconnected, true, 'native host should disconnect when no active routes remain');
 });
 

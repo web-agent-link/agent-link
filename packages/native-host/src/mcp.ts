@@ -5,6 +5,7 @@ import type { AgentId, CoreEngine, McpServerSpec } from '@web-agent-link/protoco
 import { getMcpConfigMeta, mergeMcpConfig, removeMcpFromConfig } from '@web-agent-link/core-engine';
 import {
   LockfileStore,
+  ORIGIN_KEY_RE,
   assertNoSymlinkInSubpath,
   resolveAllowedWorkspace,
   type HostConfig,
@@ -23,6 +24,7 @@ export interface McpRemoveRequest {
   name: string;
   scope?: 'session' | 'project' | 'global';
   agentId?: AgentId;
+  sessionKey?: string;
 }
 
 export interface AcpMcpServerPayload {
@@ -72,12 +74,50 @@ export function buildAcpMcpServersPayload(specs: McpServerSpec[]): AcpMcpServerP
   });
 }
 
-function toRedactedRecord(spec: McpServerSpec, agentId: AgentId, targetPath?: string): LockedMcpRecord {
+export function buildJsonMcpConfigFromSpecs(
+  specs: McpServerSpec[],
+  inlineConfig?: Record<string, unknown>,
+): Record<string, unknown> {
+  const mergedServers: Record<string, unknown> = {};
+  for (const spec of specs) {
+    if (spec.transport === 'stdio') {
+      mergedServers[spec.name] = {
+        command: spec.command ?? '',
+        ...(spec.args?.length ? { args: spec.args } : {}),
+        ...(spec.env ? { env: spec.env } : {}),
+      };
+    } else {
+      mergedServers[spec.name] = {
+        type: spec.transport,
+        url: spec.url ?? '',
+        ...(spec.headers ? { headers: spec.headers } : {}),
+      };
+    }
+  }
+
+  if (inlineConfig) {
+    const inlineServers = inlineConfig.mcpServers;
+    if (typeof inlineServers === 'object' && inlineServers !== null && !Array.isArray(inlineServers)) {
+      Object.assign(mergedServers, inlineServers as Record<string, unknown>);
+    }
+    return { ...inlineConfig, mcpServers: mergedServers };
+  }
+
+  return { mcpServers: mergedServers };
+}
+
+function toRedactedRecord(
+  spec: McpServerSpec,
+  agentId: AgentId,
+  targetPath?: string,
+  sessionKey?: string,
+): LockedMcpRecord {
   return {
     name: spec.name,
     scope: spec.scope,
     agentId,
     transport: spec.transport,
+    ...(sessionKey ? { sessionKey } : {}),
     ...(targetPath ? { targetPath } : {}),
     ...(spec.url ? { url: spec.url } : {}),
     headerKeys: Object.keys(spec.headers ?? {}),
@@ -112,11 +152,32 @@ export class McpManager {
     return buildAcpMcpServersPayload(this.getSessionSpecs(sessionId));
   }
 
-  clearSession(sessionId: string): void {
-    this.sessionSpecs.delete(sessionId);
+  clearSession(sessionKey: string): void {
+    this.sessionSpecs.delete(sessionKey);
     const lock = this.opts.lockfile.read();
-    lock.mcp = lock.mcp.filter((m) => !(m.scope === 'session' && !m.targetPath));
-    this.opts.lockfile.write(lock);
+    const before = lock.mcp.length;
+    lock.mcp = lock.mcp.filter((m) => !(m.scope === 'session' && m.sessionKey === sessionKey));
+    if (lock.mcp.length !== before) {
+      this.opts.lockfile.write(lock);
+    }
+  }
+
+  clearOrigin(originKey: string): void {
+    if (!ORIGIN_KEY_RE.test(originKey)) return;
+    const prefix = `${originKey}__`;
+    for (const key of Array.from(this.sessionSpecs.keys())) {
+      if (key.startsWith(prefix)) {
+        this.sessionSpecs.delete(key);
+      }
+    }
+    const lock = this.opts.lockfile.read();
+    const before = lock.mcp.length;
+    lock.mcp = lock.mcp.filter(
+      (m) => !(m.scope === 'session' && m.sessionKey && m.sessionKey.startsWith(prefix)),
+    );
+    if (lock.mcp.length !== before) {
+      this.opts.lockfile.write(lock);
+    }
   }
 
   private resolveConfigTarget(
@@ -164,17 +225,19 @@ export class McpManager {
 
     // Preferred path: ephemeral in-session staging (zero permanent edits to user configs)
     if (req.spec.scope === 'session') {
-      const sessionId = req.sessionId || 'default';
-      let bucket = this.sessionSpecs.get(sessionId);
+      const sessionKey = req.sessionId || 'default';
+      let bucket = this.sessionSpecs.get(sessionKey);
       if (!bucket) {
         bucket = new Map();
-        this.sessionSpecs.set(sessionId, bucket);
+        this.sessionSpecs.set(sessionKey, bucket);
       }
       bucket.set(req.spec.name, req.spec);
 
-      const record = toRedactedRecord(req.spec, agentId);
+      const record = toRedactedRecord(req.spec, agentId, undefined, sessionKey);
       const lock = this.opts.lockfile.read();
-      lock.mcp = lock.mcp.filter((m) => !(m.name === record.name && m.scope === 'session' && m.agentId === agentId));
+      lock.mcp = lock.mcp.filter(
+        (m) => !(m.name === record.name && m.scope === 'session' && m.agentId === agentId && m.sessionKey === sessionKey),
+      );
       lock.mcp.push(record);
       this.opts.lockfile.write(lock);
       return { record };
@@ -225,7 +288,8 @@ export class McpManager {
       (m) =>
         m.name === req.name &&
         (req.scope ? m.scope === req.scope : true) &&
-        (req.agentId ? m.agentId === req.agentId : true),
+        (req.agentId ? m.agentId === req.agentId : true) &&
+        (req.sessionKey && m.scope === 'session' ? m.sessionKey === req.sessionKey : true),
     );
     if (idx === -1) {
       throw new McpError('NOT_INSTALLED', `MCP server '${req.name}' is not managed by AgentLink`);
@@ -233,8 +297,10 @@ export class McpManager {
 
     const rec = lock.mcp[idx]!;
     if (rec.scope === 'session') {
-      for (const bucket of this.sessionSpecs.values()) {
-        bucket.delete(rec.name);
+      if (rec.sessionKey) {
+        const bucket = this.sessionSpecs.get(rec.sessionKey);
+        bucket?.delete(rec.name);
+        if (bucket && bucket.size === 0) this.sessionSpecs.delete(rec.sessionKey);
       }
     } else if (rec.targetPath && fs.existsSync(rec.targetPath)) {
       const existing = fs.readFileSync(rec.targetPath, 'utf8');

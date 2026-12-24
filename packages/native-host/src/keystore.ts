@@ -1,5 +1,7 @@
 import crypto from 'node:crypto';
-import { execFile, execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { execFile } from 'node:child_process';
 import { decodeBase64Strict } from '@web-agent-link/core-engine';
 
 export const DEK_BYTE_LENGTH = 32; // AES-256 key
@@ -129,17 +131,53 @@ function runCommandWithStdin(
   });
 }
 
-function commandExists(executable: string, checkArgs: string[]): boolean {
-  try {
-    execFileSync(executable, checkArgs, {
-      stdio: ['ignore', 'ignore', 'ignore'],
-      windowsHide: true,
-      timeout: 3_000,
-    });
-    return true;
-  } catch {
-    return false;
+function runCommand(
+  executable: string,
+  args: string[],
+  timeoutMs = 5_000,
+): Promise<string> {
+  return new Promise((resolve, reject) => {
+    execFile(
+      executable,
+      args,
+      {
+        encoding: 'utf8',
+        windowsHide: true,
+        timeout: timeoutMs,
+        maxBuffer: 1024 * 1024,
+      },
+      (err, stdout) => {
+        if (err) {
+          reject(err);
+          return;
+        }
+        resolve(stdout.trim());
+      },
+    );
+  });
+}
+
+function commandExistsOnPathNoSpawn(executable: string): boolean {
+  if (path.isAbsolute(executable)) {
+    try {
+      fs.accessSync(executable, fs.constants.X_OK);
+      return true;
+    } catch {
+      return false;
+    }
   }
+  const envPath = process.env.PATH ?? '';
+  for (const dir of envPath.split(path.delimiter)) {
+    if (!dir) continue;
+    const candidate = path.join(dir, executable);
+    try {
+      fs.accessSync(candidate, fs.constants.X_OK);
+      return true;
+    } catch {
+      // Try next PATH entry.
+    }
+  }
+  return false;
 }
 
 /**
@@ -207,54 +245,68 @@ class WindowsDpapiProtector implements KeyProtector {
 class MacOsKeychainProtector implements KeyProtector {
   readonly backend = 'macos-keychain' as const;
   private cachedRoot: Buffer | null = null;
+  private pendingRoot: Promise<Buffer> | null = null;
 
   available(): boolean {
-    return process.platform === 'darwin' && commandExists('/usr/bin/security', ['-h']);
+    return process.platform === 'darwin' && commandExistsOnPathNoSpawn('/usr/bin/security');
   }
 
-  private getOrCreateMasterKey(createIfMissing: boolean): Buffer {
+  private async getOrCreateMasterKey(createIfMissing: boolean): Promise<Buffer> {
     if (this.cachedRoot) return this.cachedRoot;
-    try {
-      const out = execFileSync(
-        '/usr/bin/security',
-        ['find-generic-password', '-s', KEYCHAIN_SERVICE, '-a', KEYCHAIN_ACCOUNT, '-w'],
-        { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5_000 },
-      ).trim();
-      const key = Buffer.from(out, 'base64');
-      if (key.byteLength !== DEK_BYTE_LENGTH) {
-        throw new KeystoreError('EXEC_FAILED', 'Stored Keychain master key has invalid length');
-      }
-      this.cachedRoot = key;
-      return key;
-    } catch (err) {
-      if (!createIfMissing) {
-        throw new KeystoreError('KEYSTORE_UNAVAILABLE', 'macOS Keychain master key not found');
-      }
-      if (err instanceof KeystoreError) throw err;
-    }
+    if (this.pendingRoot) return this.pendingRoot;
 
-    const generated = crypto.randomBytes(DEK_BYTE_LENGTH);
+    const load = (async (): Promise<Buffer> => {
+      try {
+        const out = await runCommand(
+          '/usr/bin/security',
+          ['find-generic-password', '-s', KEYCHAIN_SERVICE, '-a', KEYCHAIN_ACCOUNT, '-w'],
+          5_000,
+        );
+        const key = Buffer.from(out, 'base64');
+        if (key.byteLength !== DEK_BYTE_LENGTH) {
+          throw new KeystoreError('EXEC_FAILED', 'Stored Keychain master key has invalid length');
+        }
+        this.cachedRoot = key;
+        return key;
+      } catch (err) {
+        if (!createIfMissing) {
+          throw new KeystoreError('KEYSTORE_UNAVAILABLE', 'macOS Keychain master key not found');
+        }
+        if (err instanceof KeystoreError) throw err;
+      }
+
+      const generated = crypto.randomBytes(DEK_BYTE_LENGTH);
+      try {
+        await runCommand(
+          '/usr/bin/security',
+          ['add-generic-password', '-U', '-s', KEYCHAIN_SERVICE, '-a', KEYCHAIN_ACCOUNT, '-w', generated.toString('base64')],
+          5_000,
+        );
+        this.cachedRoot = generated;
+        return generated;
+      } catch {
+        generated.fill(0);
+        throw new KeystoreError('KEYSTORE_UNAVAILABLE', 'Unable to store master key in macOS Keychain');
+      }
+    })();
+
+    this.pendingRoot = load;
     try {
-      execFileSync(
-        '/usr/bin/security',
-        ['add-generic-password', '-U', '-s', KEYCHAIN_SERVICE, '-a', KEYCHAIN_ACCOUNT, '-w', generated.toString('base64')],
-        { stdio: ['ignore', 'ignore', 'ignore'], timeout: 5_000 },
-      );
-      this.cachedRoot = generated;
-      return generated;
-    } catch {
-      generated.fill(0);
-      throw new KeystoreError('KEYSTORE_UNAVAILABLE', 'Unable to store master key in macOS Keychain');
+      return await load;
+    } finally {
+      if (this.pendingRoot === load) this.pendingRoot = null;
     }
   }
 
   async protect(bytes: Uint8Array, label: string): Promise<Uint8Array> {
-    return wrapWithMasterKey(this.getOrCreateMasterKey(true), bytes, label);
+    const key = await this.getOrCreateMasterKey(true);
+    return wrapWithMasterKey(key, bytes, label);
   }
 
   async unprotect(bytes: Uint8Array, label: string): Promise<Uint8Array> {
+    const key = await this.getOrCreateMasterKey(false);
     try {
-      return unwrapWithMasterKey(this.getOrCreateMasterKey(false), bytes, label);
+      return unwrapWithMasterKey(key, bytes, label);
     } catch (err) {
       if (err instanceof KeystoreError) throw err;
       throw new KeystoreError('EXEC_FAILED', 'Failed to unwrap key with macOS Keychain master key');
@@ -269,58 +321,70 @@ class MacOsKeychainProtector implements KeyProtector {
 class LinuxSecretServiceProtector implements KeyProtector {
   readonly backend = 'linux-secret-service' as const;
   private cachedRoot: Buffer | null = null;
+  private pendingRoot: Promise<Buffer> | null = null;
 
   available(): boolean {
     return (
       process.platform === 'linux' &&
       Boolean(process.env.DBUS_SESSION_BUS_ADDRESS) &&
-      commandExists('secret-tool', ['--version'])
+      commandExistsOnPathNoSpawn('secret-tool')
     );
   }
 
   private async getOrCreateMasterKey(createIfMissing: boolean): Promise<Buffer> {
     if (this.cachedRoot) return this.cachedRoot;
-    try {
-      const out = execFileSync(
-        'secret-tool',
-        ['lookup', 'service', KEYCHAIN_SERVICE, 'account', KEYCHAIN_ACCOUNT],
-        { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5_000 },
-      ).trim();
-      if (out) {
-        const key = Buffer.from(out, 'base64');
-        if (key.byteLength !== DEK_BYTE_LENGTH) {
-          throw new KeystoreError('EXEC_FAILED', 'Stored keyring master key has invalid length');
+    if (this.pendingRoot) return this.pendingRoot;
+
+    const load = (async (): Promise<Buffer> => {
+      try {
+        const out = await runCommand(
+          'secret-tool',
+          ['lookup', 'service', KEYCHAIN_SERVICE, 'account', KEYCHAIN_ACCOUNT],
+          5_000,
+        );
+        if (out) {
+          const key = Buffer.from(out, 'base64');
+          if (key.byteLength !== DEK_BYTE_LENGTH) {
+            throw new KeystoreError('EXEC_FAILED', 'Stored keyring master key has invalid length');
+          }
+          this.cachedRoot = key;
+          return key;
         }
-        this.cachedRoot = key;
-        return key;
+      } catch (err) {
+        if (err instanceof KeystoreError) throw err;
       }
-    } catch (err) {
-      if (err instanceof KeystoreError) throw err;
-    }
 
-    if (!createIfMissing) {
-      throw new KeystoreError('KEYSTORE_UNAVAILABLE', 'Linux Secret Service master key not found');
-    }
+      if (!createIfMissing) {
+        throw new KeystoreError('KEYSTORE_UNAVAILABLE', 'Linux Secret Service master key not found');
+      }
 
-    const generated = crypto.randomBytes(DEK_BYTE_LENGTH);
+      const generated = crypto.randomBytes(DEK_BYTE_LENGTH);
+      try {
+        await runCommandWithStdin(
+          'secret-tool',
+          [
+            'store',
+            `--label=AgentLink Vault Master Key`,
+            'service',
+            KEYCHAIN_SERVICE,
+            'account',
+            KEYCHAIN_ACCOUNT,
+          ],
+          generated.toString('base64'),
+        );
+        this.cachedRoot = generated;
+        return generated;
+      } catch {
+        generated.fill(0);
+        throw new KeystoreError('KEYSTORE_UNAVAILABLE', 'Unable to access Linux Secret Service keyring');
+      }
+    })();
+
+    this.pendingRoot = load;
     try {
-      await runCommandWithStdin(
-        'secret-tool',
-        [
-          'store',
-          `--label=AgentLink Vault Master Key`,
-          'service',
-          KEYCHAIN_SERVICE,
-          'account',
-          KEYCHAIN_ACCOUNT,
-        ],
-        generated.toString('base64'),
-      );
-      this.cachedRoot = generated;
-      return generated;
-    } catch {
-      generated.fill(0);
-      throw new KeystoreError('KEYSTORE_UNAVAILABLE', 'Unable to access Linux Secret Service keyring');
+      return await load;
+    } finally {
+      if (this.pendingRoot === load) this.pendingRoot = null;
     }
   }
 

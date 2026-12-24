@@ -2,8 +2,10 @@ import {
   PROTOCOL_VERSION,
   isInternalOnlyRequestType,
   isRequestEnvelope,
+  isStreamEventEnvelope,
   makeError,
   makeErrorResponse,
+  makeRequest,
   makeResponse,
   type DetectResult,
   type HostOutboundMessage,
@@ -46,6 +48,7 @@ export interface BridgeRouterDeps {
   }) => NativeHostPort | null;
   getLastHostError: () => string | null;
   setLastHostError: (err: string | null) => void;
+  getOriginKey?: (origin: string) => Promise<string>;
   onConsentRequested?: (origin: string) => void;
   requestSkillApproval?: (origin: string, payload: SkillApprovalPayload) => Promise<SkillApprovalDecision>;
   requestMcpApproval?: (origin: string, payload: McpApprovalPayload) => Promise<McpApprovalDecision>;
@@ -53,17 +56,34 @@ export interface BridgeRouterDeps {
   onAudit?: (entry: AuditLogEntry) => void;
 }
 
+interface HostRoute {
+  port: RoutePort;
+  origin: string;
+  pageReqId: string;
+  type: RequestEnvelope['type'];
+  runId?: string;
+}
+
 export class BridgeRouter {
   private nativePort: NativeHostPort | null = null;
   private readonly reassembler = new ChunkReassembler();
-  private readonly requestRoutes = new Map<string, { port: RoutePort; origin: string }>();
+  private readonly requestRoutes = new Map<string, HostRoute>();
   private readonly activePorts = new Map<RoutePort, string>();
+  private readonly originKeysByOrigin = new Map<string, string>();
+  private hostReqSeq = 0;
+  private cancelSeq = 0;
+  private revokeSeq = 0;
   private readonly internalWaiters = new Map<
     string,
     { resolve: (msg: HostOutboundMessage) => void; timer: ReturnType<typeof setTimeout> }
   >();
 
   constructor(private readonly deps: BridgeRouterDeps) {}
+
+  private nextHostReqId(): string {
+    this.hostReqSeq += 1;
+    return `h_${this.hostReqSeq}`;
+  }
 
   get isHostConnected(): boolean {
     return this.nativePort !== null;
@@ -76,9 +96,20 @@ export class BridgeRouter {
 
   unregisterPort(port: RoutePort): void {
     this.activePorts.delete(port);
-    for (const [id, route] of this.requestRoutes.entries()) {
+    for (const [hostReqId, route] of this.requestRoutes.entries()) {
       if (route.port === port) {
-        this.requestRoutes.delete(id);
+        if (route.type === 'chat.stream' && this.nativePort) {
+          this.cancelSeq += 1;
+          const cancelPayload = route.runId ? { runId: route.runId } : { requestId: hostReqId };
+          try {
+            this.nativePort.postMessage(
+              makeRequest(`c_${this.cancelSeq}`, 'run.cancel', cancelPayload),
+            );
+          } catch {
+            // Host port may already be closing.
+          }
+        }
+        this.requestRoutes.delete(hostReqId);
       }
     }
     this.maybeReleaseNativePort();
@@ -89,16 +120,16 @@ export class BridgeRouter {
     if (!norm) return 0;
 
     let closed = 0;
-    for (const [id, route] of this.requestRoutes.entries()) {
+    for (const [hostReqId, route] of this.requestRoutes.entries()) {
       if (route.origin === norm) {
         try {
           route.port.postMessage(
-            makeErrorResponse(id, makeError('ORIGIN_DENIED', `Access revoked for '${norm}'`)),
+            makeErrorResponse(route.pageReqId, makeError('ORIGIN_DENIED', `Access revoked for '${norm}'`)),
           );
         } catch {
           // Port may already be closed.
         }
-        this.requestRoutes.delete(id);
+        this.requestRoutes.delete(hostReqId);
       }
     }
 
@@ -111,6 +142,18 @@ export class BridgeRouter {
         } catch {
           // Already disconnected.
         }
+      }
+    }
+
+    const originKey = this.originKeysByOrigin.get(norm);
+    if (originKey && this.nativePort) {
+      this.revokeSeq += 1;
+      try {
+        this.nativePort.postMessage(
+          makeRequest(`rev_${this.revokeSeq}`, 'origin.revoke', { originKey }),
+        );
+      } catch {
+        // Native host may already be disconnecting.
       }
     }
 
@@ -146,9 +189,9 @@ export class BridgeRouter {
         const isMissing = /not found|specified native messaging host/i.test(errMsg);
         const code = isMissing ? 'HOST_MISSING' : 'DISCONNECTED';
 
-        for (const [reqId, route] of this.requestRoutes.entries()) {
+        for (const route of this.requestRoutes.values()) {
           try {
-            route.port.postMessage(makeErrorResponse(reqId, makeError(code, errMsg, !isMissing)));
+            route.port.postMessage(makeErrorResponse(route.pageReqId, makeError(code, errMsg, !isMissing)));
           } catch {
             // Tab already closed.
           }
@@ -179,8 +222,14 @@ export class BridgeRouter {
 
     const route = this.requestRoutes.get(msg.id);
     if (!route) return;
+    if (
+      isStreamEventEnvelope(msg) &&
+      (msg.event.type === 'run_started' || msg.event.type === 'run_queued')
+    ) {
+      route.runId = msg.event.runId;
+    }
     try {
-      route.port.postMessage(msg);
+      route.port.postMessage({ ...msg, id: route.pageReqId });
     } catch {
       this.requestRoutes.delete(msg.id);
     }
@@ -313,6 +362,10 @@ export class BridgeRouter {
     }
 
     let outboundReq: RequestEnvelope = raw;
+    if ('originKey' in outboundReq) {
+      const { originKey: _stripped, ...rest } = outboundReq;
+      outboundReq = rest;
+    }
 
     if (raw.type === 'skills.sync' && this.deps.requestSkillApproval) {
       const payload = raw.payload as SkillApprovalPayload | undefined;
@@ -387,6 +440,22 @@ export class BridgeRouter {
       outboundReq = { ...raw, payload: adjusted };
     }
 
+    if (this.deps.getOriginKey) {
+      try {
+        const originKey = await this.deps.getOriginKey(origin);
+        this.originKeysByOrigin.set(origin, originKey);
+        outboundReq = { ...outboundReq, originKey };
+      } catch (err) {
+        port.postMessage(
+          makeErrorResponse(
+            raw.id,
+            makeError('EXEC_FAILED', err instanceof Error ? err.message : 'Failed to derive originKey'),
+          ),
+        );
+        return;
+      }
+    }
+
     const host = this.ensureNativePort();
     if (!host) {
       port.postMessage(
@@ -398,11 +467,17 @@ export class BridgeRouter {
       return;
     }
 
-    this.requestRoutes.set(raw.id, { port, origin });
+    const hostReqId = this.nextHostReqId();
+    this.requestRoutes.set(hostReqId, {
+      port,
+      origin,
+      pageReqId: raw.id,
+      type: raw.type,
+    });
     try {
-      host.postMessage(outboundReq);
+      host.postMessage({ ...outboundReq, id: hostReqId });
     } catch (err) {
-      this.requestRoutes.delete(raw.id);
+      this.requestRoutes.delete(hostReqId);
       port.postMessage(
         makeErrorResponse(
           raw.id,

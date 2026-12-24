@@ -4,8 +4,8 @@ import type {
   PermissionMode,
 } from '@web-agent-link/protocol';
 import {
-  probeVersion,
-  resolveAgentExecutable,
+  BinaryCache,
+  defaultBinaryCache,
   type ResolvedExecutable,
 } from './resolve-bin.js';
 import { buildClaudeArgs, createClaudeStreamParser } from './claude.js';
@@ -42,21 +42,24 @@ function makeCliAdapter(spec: {
   label: string;
   command: string;
   capabilities: AgentAdapter['capabilities'];
+  binaryCache?: BinaryCache;
   buildArgs: (req: NormalizedRunRequest) => { args: string[]; stdinText?: string };
   parser: (emit: (event: AgentStreamEvent) => void, sessionId: string) => LineStreamParser;
 }): AgentAdapter {
+  const cache = spec.binaryCache ?? defaultBinaryCache;
   return {
     id: spec.id,
     label: spec.label,
+    command: spec.command,
     capabilities: spec.capabilities,
-    async detect(): Promise<AgentInfo | null> {
-      const resolved = resolveAgentExecutable(spec.command);
+    async detect(options?: { refresh?: boolean }): Promise<AgentInfo | null> {
+      const resolved = await cache.resolve(spec.command, options);
       if (!resolved) return null;
       return {
         id: spec.id,
         label: spec.label,
         executable: resolved.originalPath,
-        version: probeVersion(resolved),
+        version: await cache.probeVersion(resolved, options),
         available: true,
         capabilities: spec.capabilities,
         permissionModes: DEFAULT_MODES,
@@ -74,12 +77,14 @@ function makeCliAdapter(spec: {
   };
 }
 
-export function createBuiltinAdapters(): AgentAdapter[] {
+export function createBuiltinAdapters(options?: { binaryCache?: BinaryCache }): AgentAdapter[] {
+  const binaryCache = options?.binaryCache;
   const claude = makeCliAdapter({
     id: 'claude',
     label: 'Claude Code',
     command: 'claude',
     capabilities: { acp: false, skills: true, mcp: true, resume: true, streamingJson: true },
+    binaryCache,
     buildArgs: buildClaudeArgs,
     parser: createClaudeStreamParser,
   });
@@ -89,6 +94,7 @@ export function createBuiltinAdapters(): AgentAdapter[] {
     label: 'OpenAI Codex',
     command: 'codex',
     capabilities: { acp: false, skills: true, mcp: true, resume: true, streamingJson: true },
+    binaryCache,
     buildArgs: buildCodexArgs,
     parser: createCodexStreamParser,
   });
@@ -98,6 +104,7 @@ export function createBuiltinAdapters(): AgentAdapter[] {
     label: 'GitHub Copilot CLI',
     command: 'copilot',
     capabilities: { acp: true, skills: true, mcp: true, resume: true, streamingJson: true },
+    binaryCache,
     buildArgs: buildCopilotArgs,
     parser: createCopilotStreamParser,
   });
@@ -107,6 +114,7 @@ export function createBuiltinAdapters(): AgentAdapter[] {
     label: 'Gemini CLI',
     command: 'gemini',
     capabilities: { acp: true, skills: true, mcp: true, resume: false, streamingJson: true },
+    binaryCache,
     buildArgs: buildGeminiArgs,
     parser: createGeminiStreamParser,
   });
@@ -116,6 +124,7 @@ export function createBuiltinAdapters(): AgentAdapter[] {
     label: 'OpenCode',
     command: 'opencode',
     capabilities: { acp: false, skills: true, mcp: true, resume: true, streamingJson: true },
+    binaryCache,
     buildArgs: buildOpenCodeArgs,
     parser: createOpenCodeStreamParser,
   });
@@ -125,6 +134,7 @@ export function createBuiltinAdapters(): AgentAdapter[] {
     label: 'Google Antigravity CLI',
     command: 'agy',
     capabilities: { acp: false, skills: true, mcp: true, resume: false, streamingJson: false },
+    binaryCache,
     buildArgs: buildAgyArgs,
     parser: (emit) => createAgyStreamParser(emit),
   });
@@ -134,6 +144,7 @@ export function createBuiltinAdapters(): AgentAdapter[] {
     label: 'Cursor CLI',
     command: 'cursor-agent',
     capabilities: { acp: false, skills: false, mcp: true, resume: true, streamingJson: true },
+    binaryCache,
     buildArgs: buildCursorArgs,
     parser: createCursorStreamParser,
   });
@@ -143,6 +154,7 @@ export function createBuiltinAdapters(): AgentAdapter[] {
     label: 'Kiro CLI',
     command: 'kiro-cli',
     capabilities: { acp: true, skills: false, mcp: true, resume: false, streamingJson: true },
+    binaryCache,
     buildArgs: buildKiroArgs,
     parser: (emit) => createKiroStreamParser(emit),
   });
@@ -152,6 +164,7 @@ export function createBuiltinAdapters(): AgentAdapter[] {
     label: 'Grok Build',
     command: 'grok',
     capabilities: { acp: true, skills: true, mcp: true, resume: true, streamingJson: true },
+    binaryCache,
     buildArgs: buildGrokArgs,
     parser: createGrokStreamParser,
   });
@@ -161,6 +174,7 @@ export function createBuiltinAdapters(): AgentAdapter[] {
 
 export function createCustomAdapters(
   defs: Array<{ id: string; label: string; command: string; argsTemplate: string[] }>,
+  options?: { binaryCache?: BinaryCache },
 ): AgentAdapter[] {
   return defs.map((def) =>
     makeCliAdapter({
@@ -168,6 +182,7 @@ export function createCustomAdapters(
       label: def.label,
       command: def.command,
       capabilities: { acp: false, skills: false, mcp: false, resume: false, streamingJson: false },
+      binaryCache: options?.binaryCache,
       buildArgs(req) {
         const args = def.argsTemplate.map((tok) =>
           tok

@@ -20,42 +20,153 @@ interface SessionsFileData {
 }
 
 export const DEFAULT_STALE_SESSION_MS = 24 * 60 * 60 * 1000; // 24 hours
+export const DEFAULT_SESSION_FLUSH_DEBOUNCE_MS = 150;
+const RENAME_RETRY_DELAYS_MS = [25, 75];
+
+export interface SessionStoreOptions {
+  debounceMs?: number;
+  renameFn?: (oldPath: string, newPath: string) => Promise<void>;
+}
+
+function sameStringArray(a: string[], b: string[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+function isRetryableRenameError(err: unknown): boolean {
+  if (typeof err !== 'object' || err === null || !('code' in err)) return false;
+  const code = String((err as { code?: unknown }).code);
+  return code === 'EPERM' || code === 'EBUSY' || code === 'EACCES';
+}
+
+function sleepMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 export class SessionStore {
   readonly filePath: string;
+  private readonly debounceMs: number;
+  private readonly renameFn: (oldPath: string, newPath: string) => Promise<void>;
+  private readonly sessions = new Map<string, PersistedSessionRecord>();
+  private dirty = false;
+  private flushTimer: ReturnType<typeof setTimeout> | null = null;
+  private writeChain: Promise<void> = Promise.resolve();
+  private writeSeq = 0;
 
-  constructor(private readonly agentlinkHome = resolveAgentlinkHome()) {
+  constructor(
+    private readonly agentlinkHome = resolveAgentlinkHome(),
+    options: SessionStoreOptions = {},
+  ) {
     this.filePath = path.join(agentlinkHome, 'sessions.json');
+    this.debounceMs = Math.max(0, options.debounceMs ?? DEFAULT_SESSION_FLUSH_DEBOUNCE_MS);
+    this.renameFn = options.renameFn ?? ((oldPath, newPath) => fs.promises.rename(oldPath, newPath));
+    this.loadFromDisk();
   }
 
-  private readAll(): SessionsFileData {
+  private loadFromDisk(): void {
     try {
       if (fs.existsSync(this.filePath)) {
         const parsed = JSON.parse(fs.readFileSync(this.filePath, 'utf8')) as Partial<SessionsFileData>;
-        return {
-          version: 1,
-          sessions: Array.isArray(parsed.sessions) ? parsed.sessions : [],
-        };
+        if (Array.isArray(parsed.sessions)) {
+          for (const rec of parsed.sessions) {
+            if (rec && typeof rec.sessionId === 'string') {
+              this.sessions.set(rec.sessionId, rec);
+            }
+          }
+        }
       }
     } catch {
       // Recover safely from corrupt metadata file.
     }
-    return { version: 1, sessions: [] };
   }
 
-  private writeAll(data: SessionsFileData): void {
-    fs.mkdirSync(path.dirname(this.filePath), { recursive: true });
-    const tmp = `${this.filePath}.${process.pid}.${Date.now()}.tmp`;
-    fs.writeFileSync(tmp, `${JSON.stringify(data, null, 2)}\n`, 'utf8');
-    fs.renameSync(tmp, this.filePath);
+  private scheduleFlush(): void {
+    if (this.flushTimer) clearTimeout(this.flushTimer);
+    this.flushTimer = setTimeout(() => {
+      this.flushTimer = null;
+      void this.flush().catch(() => {
+        // Background flush failures must not crash the host pipe.
+      });
+    }, this.debounceMs);
+    this.flushTimer.unref?.();
+  }
+
+  private async writeSnapshotAtomic(data: SessionsFileData): Promise<void> {
+    await fs.promises.mkdir(path.dirname(this.filePath), { recursive: true });
+    this.writeSeq += 1;
+    const tmp = `${this.filePath}.${process.pid}.${Date.now()}.${this.writeSeq}.tmp`;
+    await fs.promises.writeFile(tmp, `${JSON.stringify(data, null, 2)}\n`, 'utf8');
+
+    const maxAttempts = RENAME_RETRY_DELAYS_MS.length + 1;
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      try {
+        await this.renameFn(tmp, this.filePath);
+        return;
+      } catch (err) {
+        if (attempt < maxAttempts - 1 && isRetryableRenameError(err)) {
+          await sleepMs(RENAME_RETRY_DELAYS_MS[attempt]!);
+          continue;
+        }
+        await fs.promises.rm(tmp, { force: true }).catch(() => {});
+        throw err;
+      }
+    }
+  }
+
+  async flush(): Promise<void> {
+    if (this.flushTimer) {
+      clearTimeout(this.flushTimer);
+      this.flushTimer = null;
+    }
+
+    const next = this.writeChain.then(
+      async () => {
+        while (this.dirty) {
+          this.dirty = false;
+          const snapshot: SessionsFileData = {
+            version: 1,
+            sessions: Array.from(this.sessions.values()),
+          };
+          try {
+            await this.writeSnapshotAtomic(snapshot);
+          } catch (err) {
+            this.dirty = true;
+            throw err;
+          }
+        }
+      },
+      async () => {
+        if (!this.dirty) return;
+        this.dirty = false;
+        const snapshot: SessionsFileData = {
+          version: 1,
+          sessions: Array.from(this.sessions.values()),
+        };
+        try {
+          await this.writeSnapshotAtomic(snapshot);
+        } catch (err) {
+          this.dirty = true;
+          throw err;
+        }
+      },
+    );
+
+    this.writeChain = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
   }
 
   list(): PersistedSessionRecord[] {
-    return this.readAll().sessions;
+    return Array.from(this.sessions.values());
   }
 
   get(sessionId: string): PersistedSessionRecord | undefined {
-    return this.readAll().sessions.find((s) => s.sessionId === sessionId);
+    return this.sessions.get(sessionId);
   }
 
   upsert(input: {
@@ -66,41 +177,48 @@ export class SessionStore {
     skillIds?: string[];
     mcpNames?: string[];
   }): PersistedSessionRecord {
-    const data = this.readAll();
+    const existing = this.sessions.get(input.sessionId);
+    const nextSkillIds = Array.from(new Set([...(existing?.skillIds ?? []), ...(input.skillIds ?? [])]));
+    const nextMcpNames = Array.from(new Set([...(existing?.mcpNames ?? []), ...(input.mcpNames ?? [])]));
+    const nextAgentSessionId = input.agentSessionId ?? existing?.agentSessionId;
+    const nextCwd = input.cwd ?? existing?.cwd;
+
+    if (
+      existing &&
+      existing.agentId === input.agentId &&
+      existing.agentSessionId === nextAgentSessionId &&
+      existing.cwd === nextCwd &&
+      sameStringArray(existing.skillIds, nextSkillIds) &&
+      sameStringArray(existing.mcpNames, nextMcpNames)
+    ) {
+      return existing;
+    }
+
     const now = new Date().toISOString();
-    const existing = data.sessions.find((s) => s.sessionId === input.sessionId);
-
-    const skillSet = new Set([...(existing?.skillIds ?? []), ...(input.skillIds ?? [])]);
-    const mcpSet = new Set([...(existing?.mcpNames ?? []), ...(input.mcpNames ?? [])]);
-
     const record: PersistedSessionRecord = {
       sessionId: input.sessionId,
       agentId: input.agentId,
-      ...(input.agentSessionId ?? existing?.agentSessionId
-        ? { agentSessionId: input.agentSessionId ?? existing?.agentSessionId }
-        : {}),
-      ...(input.cwd ?? existing?.cwd ? { cwd: input.cwd ?? existing?.cwd } : {}),
-      skillIds: Array.from(skillSet),
-      mcpNames: Array.from(mcpSet),
+      ...(nextAgentSessionId ? { agentSessionId: nextAgentSessionId } : {}),
+      ...(nextCwd ? { cwd: nextCwd } : {}),
+      skillIds: nextSkillIds,
+      mcpNames: nextMcpNames,
       createdAt: existing?.createdAt ?? now,
       updatedAt: now,
     };
 
-    data.sessions = data.sessions.filter((s) => s.sessionId !== input.sessionId);
-    data.sessions.push(record);
-    this.writeAll(data);
+    this.sessions.set(input.sessionId, record);
+    this.dirty = true;
+    this.scheduleFlush();
     return record;
   }
 
   delete(sessionId: string): boolean {
-    const data = this.readAll();
-    const before = data.sessions.length;
-    data.sessions = data.sessions.filter((s) => s.sessionId !== sessionId);
-    if (data.sessions.length !== before) {
-      this.writeAll(data);
-      return true;
+    const deleted = this.sessions.delete(sessionId);
+    if (deleted) {
+      this.dirty = true;
+      this.scheduleFlush();
     }
-    return false;
+    return deleted;
   }
 }
 

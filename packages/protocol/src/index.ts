@@ -69,12 +69,16 @@ export type RequestType =
   | 'cache.delete'
   | 'cache.clear'
   | 'vault.wrapKey'
-  | 'vault.unwrapKey';
+  | 'vault.unwrapKey'
+  | 'origin.revoke';
 
 export const INTERNAL_ONLY_REQUEST_TYPES: ReadonlySet<RequestType> = new Set<RequestType>([
   'vault.wrapKey',
   'vault.unwrapKey',
+  'origin.revoke',
 ]);
+
+export const ORIGIN_KEY_RE = /^o_[0-9a-f]{16}$/;
 
 export function isInternalOnlyRequestType(type: RequestType): boolean {
   return INTERNAL_ONLY_REQUEST_TYPES.has(type);
@@ -85,6 +89,12 @@ export interface RequestEnvelope<T = unknown> {
   protocol: typeof PROTOCOL_VERSION;
   type: RequestType;
   payload?: T;
+  /** Internal verified origin partition key attached exclusively by BridgeRouter. */
+  originKey?: string;
+}
+
+export interface OriginRevokeRequest {
+  originKey: string;
 }
 
 export interface ResponseEnvelope<T = unknown> {
@@ -192,7 +202,8 @@ export interface ChatRequest {
 }
 
 export interface CancelRequest {
-  runId: string;
+  runId?: string;
+  requestId?: string;
 }
 
 export interface CacheGetRequest {
@@ -236,6 +247,13 @@ export interface VaultUnwrapKeyResult {
 }
 
 export type AgentStreamEvent =
+  | {
+      type: 'run_queued';
+      runId: string;
+      sessionId: string;
+      position: number;
+      reason: 'global_limit' | 'agent_limit' | 'cwd_write_lock';
+    }
   | { type: 'run_started'; runId: string; agentId: AgentId; sessionId: string }
   | {
       type: 'init';
@@ -362,6 +380,7 @@ const VALID_REQUEST_TYPES = new Set<string>([
   'cache.clear',
   'vault.wrapKey',
   'vault.unwrapKey',
+  'origin.revoke',
 ]);
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
@@ -370,6 +389,9 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
 
 export function isRequestEnvelope(value: unknown): value is RequestEnvelope {
   if (!isRecord(value)) return false;
+  if (value.originKey !== undefined && (typeof value.originKey !== 'string' || !ORIGIN_KEY_RE.test(value.originKey))) {
+    return false;
+  }
   return (
     typeof value.id === 'string' &&
     value.id.length > 0 &&

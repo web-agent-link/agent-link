@@ -25,6 +25,10 @@ export interface NormalizedRunRequest {
   model?: string;
   permissionMode: PermissionMode;
   allowUnsafeModes?: boolean;
+  /** Path to an ephemeral 0600 JSON MCP config file written by NativeHostRouter. */
+  mcpConfigFile?: string;
+  /** Path to staged session skills directory for the active sessionKey. */
+  sessionSkillsDir?: string;
   claude?: ClaudeRunOptions;
   codex?: CodexRunOptions;
   copilot?: CopilotRunOptions;
@@ -50,8 +54,9 @@ export interface LineStreamParser {
 export interface AgentAdapter {
   readonly id: AgentId;
   readonly label: string;
+  readonly command: string;
   readonly capabilities: AgentCapabilities;
-  detect(): Promise<AgentInfo | null>;
+  detect(options?: { refresh?: boolean }): Promise<AgentInfo | null>;
   buildCommand(resolved: ResolvedExecutable, req: NormalizedRunRequest): BuiltCommand;
   createParser(emit: (event: AgentStreamEvent) => void, sessionId: string): LineStreamParser;
 }

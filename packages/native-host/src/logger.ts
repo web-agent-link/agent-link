@@ -30,6 +30,9 @@ export class RotatingLogger {
   private readonly maxBytes: number;
   private readonly maxFiles: number;
   private readonly mirrorToStderr: boolean;
+  private writeChain: Promise<void> = Promise.resolve();
+  private currentSize: number | null = null;
+  private dirEnsured = false;
 
   constructor(options: RotatingLoggerOptions = {}) {
     const home = resolveAgentlinkHome();
@@ -39,21 +42,46 @@ export class RotatingLogger {
     this.mirrorToStderr = options.mirrorToStderr ?? true;
   }
 
-  private rotateIfNeeded(incomingBytes: number): void {
-    if (!fs.existsSync(this.logFile)) return;
-    const size = fs.statSync(this.logFile).size;
-    if (size + incomingBytes <= this.maxBytes) return;
+  private async ensureLogDir(): Promise<void> {
+    if (this.dirEnsured) return;
+    await fs.promises.mkdir(path.dirname(this.logFile), { recursive: true });
+    this.dirEnsured = true;
+  }
+
+  private async rotateIfNeeded(incomingBytes: number): Promise<void> {
+    if (this.currentSize === null) {
+      try {
+        const stat = await fs.promises.stat(this.logFile);
+        this.currentSize = stat.size;
+      } catch {
+        this.currentSize = 0;
+        return;
+      }
+    }
+    if (this.currentSize + incomingBytes <= this.maxBytes) return;
 
     for (let i = this.maxFiles - 1; i >= 1; i--) {
       const src = i === 1 ? this.logFile : `${this.logFile}.${i - 1}`;
       const dst = `${this.logFile}.${i}`;
-      if (fs.existsSync(src)) {
-        if (i === this.maxFiles - 1 && fs.existsSync(dst)) {
-          fs.rmSync(dst, { force: true });
-        }
-        fs.renameSync(src, dst);
+      try {
+        await fs.promises.access(src, fs.constants.F_OK);
+      } catch {
+        continue;
       }
+      if (i === this.maxFiles - 1) {
+        await fs.promises.rm(dst, { force: true });
+      }
+      await fs.promises.rename(src, dst);
     }
+    this.currentSize = 0;
+  }
+
+  private async appendLine(line: string): Promise<void> {
+    await this.ensureLogDir();
+    const bytes = Buffer.byteLength(line, 'utf8');
+    await this.rotateIfNeeded(bytes);
+    await fs.promises.appendFile(this.logFile, line, 'utf8');
+    this.currentSize = (this.currentSize ?? 0) + bytes;
   }
 
   write(level: 'INFO' | 'WARN' | 'ERROR', message: string): void {
@@ -64,13 +92,15 @@ export class RotatingLogger {
       process.stderr.write(`[agentlink-host] ${safe}\n`);
     }
 
-    try {
-      fs.mkdirSync(path.dirname(this.logFile), { recursive: true });
-      this.rotateIfNeeded(Buffer.byteLength(line, 'utf8'));
-      fs.appendFileSync(this.logFile, line, 'utf8');
-    } catch {
-      // Logging must never crash the host pipe.
-    }
+    this.writeChain = this.writeChain
+      .then(() => this.appendLine(line))
+      .catch(() => {
+        // Logging must never crash the host pipe.
+      });
+  }
+
+  flush(): Promise<void> {
+    return this.writeChain;
   }
 
   info(message: string): void {

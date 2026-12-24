@@ -28,9 +28,11 @@ export const REQUEST_ENVELOPE_SCHEMA = {
         'cache.clear',
         'vault.wrapKey',
         'vault.unwrapKey',
+        'origin.revoke',
       ],
     },
     payload: {},
+    originKey: { type: 'string', pattern: '^o_[0-9a-f]{16}$' },
   },
   additionalProperties: false,
 } as const;

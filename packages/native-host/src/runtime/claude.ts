@@ -107,7 +107,12 @@ export function buildClaudeArgs(req: NormalizedRunRequest): Omit<BuiltCommand, '
       if (dir.trim()) args.push('--add-dir', dir.trim());
     }
   }
-  if (opts?.inlineMcpConfig) {
+  if (req.sessionSkillsDir) {
+    args.push('--add-dir', req.sessionSkillsDir);
+  }
+  if (req.mcpConfigFile) {
+    args.push('--mcp-config', req.mcpConfigFile);
+  } else if (opts?.inlineMcpConfig) {
     args.push('--mcp-config', JSON.stringify(opts.inlineMcpConfig));
   }
   if (opts?.strictMcpConfig) {
@@ -140,6 +145,13 @@ export function createClaudeStreamParser(
   sessionId: string,
 ): LineStreamParser {
   const toolNamesById = new Map<string, string>();
+  let sawStreamText = false;
+  let sawStreamThinking = false;
+
+  const resetStreamFlags = () => {
+    sawStreamText = false;
+    sawStreamThinking = false;
+  };
 
   return {
     pushStdoutLine(line: string) {
@@ -188,12 +200,17 @@ export function createClaudeStreamParser(
         }
 
         if (obj.type === 'assistant' && typeof obj.message === 'object' && obj.message !== null) {
-          const msg = obj.message as { content?: Array<Record<string, unknown>> };
+          const msg = obj.message as { model?: unknown; content?: Array<Record<string, unknown>> };
+          const isSynthetic = msg.model === '<synthetic>';
           for (const block of msg.content ?? []) {
             if (block.type === 'text' && typeof block.text === 'string') {
-              emit({ type: 'delta', text: block.text });
+              if (!sawStreamText || isSynthetic) {
+                emit({ type: 'delta', text: block.text });
+              }
             } else if (block.type === 'thinking' && typeof block.thinking === 'string') {
-              emit({ type: 'thinking', text: block.thinking });
+              if (!sawStreamThinking || isSynthetic) {
+                emit({ type: 'thinking', text: block.thinking });
+              }
             } else if (block.type === 'tool_use' && typeof block.name === 'string') {
               const toolUseId = typeof block.id === 'string' ? block.id : undefined;
               if (toolUseId) toolNamesById.set(toolUseId, block.name);
@@ -209,6 +226,7 @@ export function createClaudeStreamParser(
         }
 
         if (obj.type === 'user' && typeof obj.message === 'object' && obj.message !== null) {
+          resetStreamFlags();
           const msg = obj.message as { content?: Array<Record<string, unknown>> };
           for (const block of msg.content ?? []) {
             if (block.type === 'tool_result') {
@@ -228,16 +246,23 @@ export function createClaudeStreamParser(
         }
 
         if (obj.type === 'stream_event' && typeof obj.event === 'object' && obj.event !== null) {
-          const ev = obj.event as { delta?: { type?: string; text?: string; thinking?: string } };
+          const ev = obj.event as { type?: string; delta?: { type?: string; text?: string; thinking?: string } };
+          if (ev.type === 'message_start') {
+            resetStreamFlags();
+            return;
+          }
           if (ev.delta?.type === 'text_delta' && typeof ev.delta.text === 'string') {
+            sawStreamText = true;
             emit({ type: 'delta', text: ev.delta.text });
           } else if (ev.delta?.type === 'thinking_delta' && typeof ev.delta.thinking === 'string') {
+            sawStreamThinking = true;
             emit({ type: 'thinking', text: ev.delta.thinking });
           }
           return;
         }
 
         if (obj.type === 'result') {
+          resetStreamFlags();
           const rawUsage =
             typeof obj.usage === 'object' && obj.usage !== null
               ? (obj.usage as Record<string, unknown>)
