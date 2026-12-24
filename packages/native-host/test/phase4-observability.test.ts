@@ -138,7 +138,7 @@ test('NativeOutboundWriter tracks drainCount when underlying stream applies back
 test('runDoctorReport includes transportMode per agent and concurrency config summary', async () => {
   const home = tempDir('al-doc-');
   try {
-    const report = await runDoctorReport('0.2.0', home);
+    const report = await runDoctorReport('0.2.1', home);
     assert.equal(report.ok, true);
     assert.equal(typeof report.concurrency.maxConcurrentRuns, 'number');
     assert.equal(typeof report.concurrency.maxWarmWorkers, 'number');

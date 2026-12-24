@@ -4,7 +4,7 @@ All notable changes to AgentLink will be documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.2.0] — Unreleased
+## [0.2.1] — Unreleased
 
 ### Added
 - **Warm CLI Worker Pool (`@web-agent-link/native-host`)**: `WorkerPool` (`maxWarmWorkers: 4`, `workerIdleTtlMs: 300000`) with `session.warm` / `session.close` and non-destructive turn cancellation across Claude duplex `stream-json`, ACP v1 (`copilot`, `gemini`, `opencode`, `cursor`, `kiro`, `grok`, including explicit `session/set_model` & `updateConfig`), and headerless `codex app-server` (live token streaming, `turn/interrupt`, `turn/steer`).

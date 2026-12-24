@@ -36,7 +36,7 @@ test('BridgeRouter holds nativePort warm during hostIdleDisconnectMs, pings on k
   const sentToHost: RequestEnvelope[] = [];
 
   const router = new BridgeRouter({
-    extensionVersion: '0.2.0',
+    extensionVersion: '0.2.1',
     hostIdleDisconnectMs: 60_000,
     keepaliveIntervalMs: 25_000,
     getConsents: async () => ({
@@ -110,7 +110,7 @@ test('BridgeRouter.dispose clears active idle and keepalive timers and disconnec
   const sentToHost: RequestEnvelope[] = [];
 
   const router = new BridgeRouter({
-    extensionVersion: '0.2.0',
+    extensionVersion: '0.2.1',
     hostIdleDisconnectMs: 120_000,
     keepaliveIntervalMs: 25_000,
     getConsents: async () => ({

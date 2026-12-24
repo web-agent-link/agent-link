@@ -64,7 +64,7 @@ test('BridgeRouter strips spoofed originKey, injects verified originKey, blocks 
   const expectedB = await deriveOriginKey(saltKey, 'https://b.example.com');
 
   const router = new BridgeRouter({
-    extensionVersion: '0.2.0',
+    extensionVersion: '0.2.1',
     getConsents: async () => ({
       'https://a.example.com': { origin: 'https://a.example.com', approved: true, updatedAt: 1 },
       'https://b.example.com': { origin: 'https://b.example.com', approved: true, updatedAt: 1 },

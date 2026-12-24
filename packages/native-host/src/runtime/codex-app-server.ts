@@ -290,7 +290,7 @@ export class CodexAppServerTransport implements WorkerTransport {
     this._threadId = options.agentSessionId;
     this.permissionBroker = options.permissionBroker ?? new PermissionBroker();
     this.interruptGraceMs = Math.max(50, options.interruptGraceMs ?? CODEX_INTERRUPT_GRACE_MS);
-    this.clientVersion = options.clientVersion ?? '0.2.0';
+    this.clientVersion = options.clientVersion ?? '0.2.1';
 
     this.unsubNotif = client.onNotification((method, params) => this.handleNotification(method, params));
     this.unsubReq = client.onRequest((method, params) => this.handleServerRequest(method, params));
@@ -579,7 +579,7 @@ export class SharedCodexAppServer {
     this.permissionBroker = options.permissionBroker ?? new PermissionBroker();
     this.interruptGraceMs = Math.max(50, options.interruptGraceMs ?? CODEX_INTERRUPT_GRACE_MS);
     this.maxConcurrentTurns = Math.max(1, options.maxConcurrentTurns ?? DEFAULT_MAX_THREADS_PER_CODEX_SERVER);
-    this.clientVersion = options.clientVersion ?? '0.2.0';
+    this.clientVersion = options.clientVersion ?? '0.2.1';
     this.onDead = onDead;
 
     this.unsubNotif = client.onNotification((method, params) => this.handleNotification(method, params));

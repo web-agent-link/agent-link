@@ -1,6 +1,6 @@
 {
   "name": "@web-agent-link/core-engine",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Browser- and Node-safe SKILL.md validator, SHA-256 tree hasher, Ed25519 verifier, safety scanner, and 5-agent MCP config compiler.",
   "license": "MIT",
   "type": "module",
@@ -28,7 +28,7 @@
     "access": "public"
   },
   "dependencies": {
-    "@web-agent-link/protocol": "0.2.0"
+    "@web-agent-link/protocol": "0.2.1"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",

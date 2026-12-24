@@ -145,7 +145,7 @@ export class AcpWorkerTransport implements WorkerTransport {
     this.allowUnsafeModes = Boolean(options.allowUnsafeModes);
     this.permissionBroker = options.permissionBroker ?? new PermissionBroker();
     this.cancelGraceMs = Math.max(50, options.cancelGraceMs ?? ACP_CANCEL_GRACE_MS);
-    this.clientVersion = options.clientVersion ?? '0.2.0';
+    this.clientVersion = options.clientVersion ?? '0.2.1';
 
     this.unsubNotif = client.onNotification((method, params) => this.handleNotification(method, params));
     this.unsubReq = client.onRequest((method, params) => this.handleServerRequest(method, params));

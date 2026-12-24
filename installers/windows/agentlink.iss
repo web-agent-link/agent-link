@@ -3,7 +3,7 @@
 ; Replace REPLACE_WITH_PROD_EXT_ID and sign binaries before public release.
 
 #define AppName "AgentLink Helper"
-#define AppVersion "0.1.0"
+#define AppVersion "0.2.1"
 #define HostName "dev.agentlink.host"
 #define ChromeExtId "dhabblidbcpkkodgmccbhgbfgnclpemd"
 #define FirefoxExtId "agentlink@web-agent-link.github.io"

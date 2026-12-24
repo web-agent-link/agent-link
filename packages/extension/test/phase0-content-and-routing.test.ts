@@ -26,7 +26,7 @@ test('BridgeRouter isolates two tabs with identical 128-char request IDs using c
   let hostCallbacks!: { onMessage: (raw: unknown) => void; onDisconnect: (err: string) => void };
 
   const router = new BridgeRouter({
-    extensionVersion: '0.2.0',
+    extensionVersion: '0.2.1',
     getConsents: async () => ({
       'https://tab-a.example.com': { origin: 'https://tab-a.example.com', approved: true, updatedAt: 1 },
       'https://tab-b.example.com': { origin: 'https://tab-b.example.com', approved: true, updatedAt: 1 },
@@ -73,7 +73,7 @@ test('BridgeRouter.unregisterPort sends run.cancel by runId (after queued/starte
   let hostCallbacks!: { onMessage: (raw: unknown) => void; onDisconnect: (err: string) => void };
 
   const router = new BridgeRouter({
-    extensionVersion: '0.2.0',
+    extensionVersion: '0.2.1',
     getConsents: async () => ({
       'https://app.example.com': { origin: 'https://app.example.com', approved: true, updatedAt: 1 },
     }),
