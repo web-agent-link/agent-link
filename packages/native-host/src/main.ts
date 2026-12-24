@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { NativeFrameDecoder, writeNativeMessage } from './protocol.js';
+import { NativeFrameDecoder, NativeOutboundWriter } from './protocol.js';
 import { HOST_VERSION, NativeHostRouter } from './router.js';
 import { RotatingLogger } from './logger.js';
 import { sweepStaleSessionDirs } from './sessions.js';
@@ -30,9 +30,11 @@ async function main(): Promise<void> {
     logger.warn(`stale session sweep failed: ${err instanceof Error ? err.message : String(err)}`);
   }
 
+  const outboundWriter = new NativeOutboundWriter(process.stdout);
   const router = new NativeHostRouter({
+    logger,
     send(id, message) {
-      writeNativeMessage(process.stdout, id, message);
+      outboundWriter.write(id, message);
     },
   });
 
@@ -44,7 +46,7 @@ async function main(): Promise<void> {
     if (idleTimer) clearTimeout(idleTimer);
     if (idleExitMs <= 0) return;
     idleTimer = setTimeout(() => {
-      if (router.activeRunCount === 0) {
+      if (router.activeRunCount === 0 && router.queuedRunCount === 0) {
         logger.info(`idle exit after ${idleExitMs}ms`);
         process.exit(0);
       }
@@ -59,8 +61,11 @@ async function main(): Promise<void> {
   const shutdown = (exitCode = 0) => {
     if (shuttingDown) return;
     shuttingDown = true;
-    router.cancelAll();
-    void Promise.allSettled([router.flush(), logger.flush()]).finally(() => process.exit(exitCode));
+    logger.metric('host_shutdown', { exitCode, drainCount: outboundWriter.drainCount });
+    void Promise.allSettled([router.shutdown(), logger.flush(), outboundWriter.flush()]).finally(() => {
+      outboundWriter.close();
+      process.exit(exitCode);
+    });
   };
 
   process.stdin.on('data', (chunk: Buffer) => {

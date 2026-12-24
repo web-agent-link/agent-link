@@ -27,9 +27,15 @@ export interface McpRemoveRequest {
   sessionKey?: string;
 }
 
+export interface AcpMcpCapabilities {
+  http?: boolean;
+  sse?: boolean;
+}
+
 export interface AcpMcpServerPayload {
   name: string;
-  type: 'http' | 'sse' | 'stdio';
+  /** Present on `http`/`sse` transports; omitted on ACP v1 `stdio` entries. */
+  type?: 'http' | 'sse';
   url?: string;
   headers?: Array<{ name: string; value: string }>;
   command?: string;
@@ -54,24 +60,34 @@ export class McpError extends Error {
   }
 }
 
-export function buildAcpMcpServersPayload(specs: McpServerSpec[]): AcpMcpServerPayload[] {
-  return specs.map((spec) => {
+export function buildAcpMcpServersPayload(
+  specs: McpServerSpec[],
+  capabilities?: AcpMcpCapabilities,
+): AcpMcpServerPayload[] {
+  const out: AcpMcpServerPayload[] = [];
+  for (const spec of specs) {
     if (spec.transport === 'stdio') {
-      return {
+      // ACP v1 stdio MCP entries omit the `type` field.
+      out.push({
         name: spec.name,
-        type: 'stdio',
         command: spec.command ?? '',
         args: spec.args ?? [],
         env: Object.entries(spec.env ?? {}).map(([name, value]) => ({ name, value })),
-      };
+      });
+      continue;
     }
-    return {
+    if (capabilities) {
+      if (spec.transport === 'http' && !capabilities.http) continue;
+      if (spec.transport === 'sse' && !capabilities.sse) continue;
+    }
+    out.push({
       name: spec.name,
       type: spec.transport,
       url: spec.url ?? '',
       headers: Object.entries(spec.headers ?? {}).map(([name, value]) => ({ name, value })),
-    };
-  });
+    });
+  }
+  return out;
 }
 
 export function buildJsonMcpConfigFromSpecs(
@@ -148,8 +164,8 @@ export class McpManager {
     return map ? Array.from(map.values()) : [];
   }
 
-  getSessionAcpPayload(sessionId: string): AcpMcpServerPayload[] {
-    return buildAcpMcpServersPayload(this.getSessionSpecs(sessionId));
+  getSessionAcpPayload(sessionId: string, capabilities?: AcpMcpCapabilities): AcpMcpServerPayload[] {
+    return buildAcpMcpServersPayload(this.getSessionSpecs(sessionId), capabilities);
   }
 
   clearSession(sessionKey: string): void {

@@ -148,7 +148,7 @@ The native host is a tiny, **on-demand** local executable launched by the browse
 ## 6. Phase 4 — Standalone Binary & Signed Installers
 
 ### Single Self-Contained Binary
-- [x] Bundle `agentlink-host` into a single self-contained file (`npm run bundle:standalone` → `dist/standalone/agentlink-host.cjs`, **81 KB**, verified live with `--doctor`).
+- [x] Bundle `agentlink-host` into a single self-contained file (`npm run bundle:standalone` → `dist/standalone/agentlink-host.cjs`, verified live with `--doctor`).
 - [x] Provide Node 22 SEA config (`installers/windows/sea-config.json`) to compile a zero-Node native executable (`agentlink-host.exe` / macOS / Linux).
 - [ ] Inject SEA blob & verify final native binary cold-start time on a machine with no Node.js installed.
 
@@ -162,3 +162,17 @@ The native host is a tiny, **on-demand** local executable launched by the browse
   - [ ] Sign + Apple Developer ID notarize macOS binary & `.pkg`/`.dmg`.
 - [ ] **Developer shortcuts (secondary option):** publish `npx @web-agent-link/setup`, `winget` manifest, and Homebrew tap.
 - [ ] End-to-end clean-VM verification on Windows and macOS with zero Node.js installed.
+
+---
+
+## 7. Concurrent Connections & Warm Worker Pool (Option B — Phases 0–4)
+
+- [x] **Non-blocking host I/O:** Async cached parallel binary discovery (`BinaryCache` in `src/runtime/resolve-bin.ts`), async `keystore`, serialized async `RotatingLogger`, cached `resolveAllowedWorkspaceAsync()`, and debounced atomic `SessionStore`.
+- [x] **`RunScheduler` (`src/scheduler.ts`):** Global cap (`maxConcurrentRuns: 4`), per-agent cap (`maxConcurrentPerAgent: 2`), bounded FIFO queue (`maxQueuedRuns: 16`) with non-HoL wakeup, and overlapping path-ancestry / `.git`-root write locks (`sameCwdWritePolicy: 'queue' | 'reject'`).
+- [x] **Fair low-latency framing (`src/coalescer.ts`, `src/protocol.ts`):** Leading-edge `0ms` TTFT + `16ms` trailing delta coalescing, O(1) `Buffer[]` `NativeFrameDecoder`, escape-safe `<= 960_000`-byte chunking, and Two-Lane Priority + DRR `NativeOutboundWriter` with `drainCount` tracking.
+- [x] **Warm `WorkerPool` (`src/runtime/worker-pool.ts`):** `sessionKey`-scoped LRU + TTL (`maxWarmWorkers: 4`, `workerIdleTtlMs: 300_000`) with `session.warm` / `session.close` and non-destructive cancellation across:
+  - Claude duplex `stream-json` (`src/runtime/claude.ts`: `control_request` `interrupt`, `>128 KiB` Turn-2+ recycle guard, `task-notification` filter).
+  - ACP v1 JSON-RPC 2.0 (`src/runtime/acp.ts`: `protocolVersion: 1`, `session/resume` + muted `session/load`, explicit `session/set_model`, ephemeral `mcpServers`).
+  - Codex `app-server` (`src/runtime/codex-app-server.ts`: headerless JSON-RPC, live `item/agentMessage/delta`, `turn/interrupt`, opt-in `enableSharedCodexAppServer: false` per-`originKey` multi-thread multiplexer).
+- [x] **Optional Git worktree isolation (`src/worktrees.ts`):** Opt-in `isolateWorktree?: boolean` creating ephemeral detached worktrees under `~/.agentlink/worktrees/<sessionKey>`, swept by `sweepStaleSessionDirs()`.
+- [x] **Diagnostics & redacted metrics (`src/doctor.ts`, `src/logger.ts`, `scripts/bench-concurrency.ts`):** `--doctor` / `--doctor --json` reports per-CLI `transportMode` and concurrency/pool config; `RotatingLogger.metric()` records redacted `run_complete`, `worker_evict`, and `host_shutdown` (`drainCount`) metrics.

@@ -20,10 +20,19 @@ interface CacheStatsItem {
   nextExpiresAt: number | null;
 }
 
+interface HostHealthCounts {
+  activeRuns?: number;
+  queuedRuns?: number;
+  warmWorkers?: number;
+  maxConcurrentRuns?: number;
+  maxWarmWorkers?: number;
+}
+
 interface PopupState {
   ok: boolean;
   extensionVersion: string;
   hostStatus: 'connected' | 'idle' | 'missing' | 'mismatch';
+  hostHealth?: HostHealthCounts | null;
   errorBanner?: ErrorBannerData | null;
   lastHostError: string | null;
   activeOrigin: string | null;
@@ -202,6 +211,25 @@ function renderStatus(state: PopupState): void {
     refreshStatus(restore);
   });
   renderHelperCta(state.hostStatus === 'missing');
+  const metricsBox = document.getElementById('runtime-metrics');
+  if (metricsBox) {
+    if (state.hostStatus === 'connected' && state.hostHealth) {
+      const h = state.hostHealth;
+      const activeText = h.maxConcurrentRuns ? `${h.activeRuns ?? 0}/${h.maxConcurrentRuns}` : `${h.activeRuns ?? 0}`;
+      const warmText = h.maxWarmWorkers !== undefined ? `${h.warmWorkers ?? 0}/${h.maxWarmWorkers}` : `${h.warmWorkers ?? 0}`;
+      metricsBox.hidden = false;
+      metricsBox.replaceChildren();
+      metricsBox.appendChild(el('h2', undefined, 'Host Runtime'));
+      const row = el('div', 'row');
+      row.appendChild(el('span', 'badge', `Active ${activeText}`));
+      row.appendChild(el('span', 'badge', `Queued ${h.queuedRuns ?? 0}`));
+      row.appendChild(el('span', 'badge ok', `Warm ${warmText}`));
+      metricsBox.appendChild(row);
+    } else {
+      metricsBox.hidden = true;
+      metricsBox.replaceChildren();
+    }
+  }
   const badge = document.getElementById('host-badge')!;
   if (state.hostStatus === 'connected') {
     badge.textContent = 'Host Active';

@@ -14,6 +14,7 @@ export interface BinaryCacheOptions {
   negativeTtlMs?: number;
   resolveFn?: (commandName: string) => Promise<ResolvedExecutable | null>;
   probeVersionFn?: (resolved: ResolvedExecutable) => Promise<string | null>;
+  probeHelpFn?: (resolved: ResolvedExecutable) => Promise<string | null>;
   now?: () => number;
 }
 
@@ -219,24 +220,47 @@ export async function probeVersionAsync(resolved: ResolvedExecutable): Promise<s
   }
 }
 
+export async function probeHelpAsync(resolved: ResolvedExecutable): Promise<string | null> {
+  try {
+    return await execFileTextAsync(resolved.executable, [...resolved.baseArgs, '--help'], 5000);
+  } catch {
+    return null;
+  }
+}
+
+export function supportsClaudeDuplexStreamJson(helpText: string | null): boolean {
+  if (!helpText) return false;
+  return (
+    helpText.includes('--input-format') &&
+    helpText.includes('--output-format') &&
+    helpText.includes('--permission-prompt-tool') &&
+    helpText.includes('--include-partial-messages')
+  );
+}
+
 export class BinaryCache {
   private readonly positiveTtlMs: number;
   private readonly negativeTtlMs: number;
   private readonly resolveFn: (commandName: string) => Promise<ResolvedExecutable | null>;
   private readonly probeVersionFn: (resolved: ResolvedExecutable) => Promise<string | null>;
+  private readonly probeHelpFn: (resolved: ResolvedExecutable) => Promise<string | null>;
   private readonly now: () => number;
   private readonly resolvedEntries = new Map<string, CacheEntry<ResolvedExecutable | null>>();
   private readonly versionEntries = new Map<string, CacheEntry<string | null>>();
+  private readonly helpEntries = new Map<string, CacheEntry<string | null>>();
   private readonly inFlightResolve = new Map<string, Promise<ResolvedExecutable | null>>();
   private readonly inFlightVersion = new Map<string, Promise<string | null>>();
+  private readonly inFlightHelp = new Map<string, Promise<string | null>>();
   private readonly resolveGen = new Map<string, number>();
   private readonly versionGen = new Map<string, number>();
+  private readonly helpGen = new Map<string, number>();
 
   constructor(options: BinaryCacheOptions = {}) {
     this.positiveTtlMs = options.positiveTtlMs ?? 60_000;
     this.negativeTtlMs = options.negativeTtlMs ?? 15_000;
     this.resolveFn = options.resolveFn ?? resolveAgentExecutableAsync;
     this.probeVersionFn = options.probeVersionFn ?? probeVersionAsync;
+    this.probeHelpFn = options.probeHelpFn ?? probeHelpAsync;
     this.now = options.now ?? Date.now;
   }
 
@@ -311,13 +335,54 @@ export class BinaryCache {
     return promise;
   }
 
+  async probeHelp(
+    resolved: ResolvedExecutable,
+    version?: string | null,
+    options?: { refresh?: boolean },
+  ): Promise<string | null> {
+    const key = `${this.versionKey(resolved)}\0${version ?? 'unknown'}`;
+    const refresh = Boolean(options?.refresh);
+    const now = this.now();
+
+    if (!refresh) {
+      const cached = this.helpEntries.get(key);
+      if (cached && cached.expiresAt > now) {
+        return cached.value;
+      }
+      const pending = this.inFlightHelp.get(key);
+      if (pending) return pending;
+    } else {
+      this.helpEntries.delete(key);
+    }
+
+    const gen = (this.helpGen.get(key) ?? 0) + 1;
+    this.helpGen.set(key, gen);
+
+    const promise = this.probeHelpFn(resolved)
+      .catch(() => null)
+      .then((value) => {
+        if (this.helpGen.get(key) === gen) {
+          const ttl = value !== null ? this.positiveTtlMs : this.negativeTtlMs;
+          this.helpEntries.set(key, { value, expiresAt: this.now() + ttl });
+          this.inFlightHelp.delete(key);
+        }
+        return value;
+      });
+
+    this.inFlightHelp.set(key, promise);
+    return promise;
+  }
+
   clear(): void {
     this.resolvedEntries.clear();
     this.versionEntries.clear();
+    this.helpEntries.clear();
     this.inFlightResolve.clear();
     this.inFlightVersion.clear();
+    this.inFlightHelp.clear();
     this.resolveGen.clear();
     this.versionGen.clear();
+    this.helpGen.clear();
   }
 }
 

@@ -49,6 +49,7 @@ test('BridgeRouter isolates two tabs streaming simultaneously and releases host 
 
   const router = new BridgeRouter({
     extensionVersion: '0.1.0',
+    hostIdleDisconnectMs: 0,
     getConsents: async () => ({
       'https://tab-a.example.com': { origin: 'https://tab-a.example.com', approved: true, updatedAt: 1 },
       'https://tab-b.example.com': { origin: 'https://tab-b.example.com', approved: true, updatedAt: 1 },
@@ -97,6 +98,7 @@ test('BridgeRouter surfaces HOST_MISSING cleanly and revokeOrigin force-closes a
   let lastErr: string | null = null;
   const router = new BridgeRouter({
     extensionVersion: '0.1.0',
+    hostIdleDisconnectMs: 0,
     getConsents: async () => ({
       'https://ok.example.com': { origin: 'https://ok.example.com', approved: true, updatedAt: 1 },
     }),
@@ -129,6 +131,7 @@ test('BridgeRouter blocks internal vault ops from approved web page ports', asyn
   let connectCalls = 0;
   const router = new BridgeRouter({
     extensionVersion: '0.1.0',
+    hostIdleDisconnectMs: 0,
     getConsents: async () => ({
       'https://app.example.com': { origin: 'https://app.example.com', approved: true, updatedAt: 1 },
     }),
@@ -164,6 +167,7 @@ test('BridgeRouter routes cache ops with verified origin without launching nativ
   const seenOrigins: string[] = [];
   const router = new BridgeRouter({
     extensionVersion: '0.1.0',
+    hostIdleDisconnectMs: 0,
     getConsents: async () => ({
       'https://app.example.com': { origin: 'https://app.example.com', approved: true, updatedAt: 1 },
     }),

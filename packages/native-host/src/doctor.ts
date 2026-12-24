@@ -4,15 +4,43 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { NATIVE_HOST_NAME, PROTOCOL_VERSION, type AgentInfo } from '@web-agent-link/protocol';
 import { createBuiltinAdapters, createCustomAdapters } from './runtime/adapters.js';
+import { BinaryCache, supportsClaudeDuplexStreamJson } from './runtime/resolve-bin.js';
+import { supportsAcpFlag } from './runtime/acp.js';
+import { supportsCodexAppServer } from './runtime/codex-app-server.js';
 import { LockfileStore, loadHostConfig, resolveAgentlinkHome } from './security.js';
 import { SessionStore } from './sessions.js';
 import { createDefaultKeyProtector } from './keystore.js';
+
+export type ProbedTransportMode =
+  | 'persistent-stream-json'
+  | 'acp-v1'
+  | 'codex-app-server'
+  | 'codex-app-server-shared'
+  | 'one-shot';
+
+export interface DoctorAgentInfo extends AgentInfo {
+  transportMode: ProbedTransportMode;
+}
 
 export interface BrowserManifestStatus {
   browser: string;
   registered: boolean;
   location: string;
   manifestPath?: string;
+}
+
+export interface DoctorConcurrencyConfig {
+  maxConcurrentRuns: number;
+  maxConcurrentPerAgent: number;
+  maxQueuedRuns: number;
+  maxWarmWorkers: number;
+  workerIdleTtlMs: number;
+  deltaCoalesceMs: number;
+  sameCwdWritePolicy: string;
+  enablePersistentWorkers: boolean;
+  enableAcpTransports: boolean;
+  enableCodexAppServer: boolean;
+  enableSharedCodexAppServer: boolean;
 }
 
 export interface DoctorReport {
@@ -24,7 +52,8 @@ export interface DoctorReport {
   arch: string;
   agentlinkHome: string;
   workspaces: Array<{ path: string; exists: boolean }>;
-  agents: AgentInfo[];
+  agents: DoctorAgentInfo[];
+  concurrency: DoctorConcurrencyConfig;
   browserManifests: BrowserManifestStatus[];
   lockfile: {
     managedSkills: number;
@@ -102,12 +131,57 @@ export async function runDoctorReport(
   agentlinkHome = resolveAgentlinkHome(),
 ): Promise<DoctorReport> {
   const config = loadHostConfig(process.cwd(), agentlinkHome);
-  const adapters = [...createBuiltinAdapters(), ...createCustomAdapters(config.customAgents)];
-  const agents: AgentInfo[] = [];
-  for (const adapter of adapters) {
+  const binaryCache = new BinaryCache();
+  const adapters = [
+    ...createBuiltinAdapters({ binaryCache }),
+    ...createCustomAdapters(config.customAgents, { binaryCache }),
+  ];
+
+  const probeAgent = async (adapter: (typeof adapters)[number]): Promise<DoctorAgentInfo | null> => {
     const info = await adapter.detect();
-    if (info) agents.push(info);
+    if (!info) return null;
+    let transportMode: ProbedTransportMode = 'one-shot';
+    if (config.enablePersistentWorkers !== false && (config.maxWarmWorkers ?? 4) > 0) {
+      const resolved = await binaryCache.resolve(adapter.command);
+      if (resolved) {
+        const helpText = await binaryCache.probeHelp(resolved, info.version ?? null);
+        if (adapter.id === 'claude' && supportsClaudeDuplexStreamJson(helpText)) {
+          transportMode = 'persistent-stream-json';
+        } else if (
+          adapter.id === 'codex' &&
+          config.enableCodexAppServer !== false &&
+          supportsCodexAppServer(helpText)
+        ) {
+          transportMode = config.enableSharedCodexAppServer
+            ? 'codex-app-server-shared'
+            : 'codex-app-server';
+        } else if (config.enableAcpTransports !== false && supportsAcpFlag(adapter.id, helpText)) {
+          transportMode = 'acp-v1';
+        }
+      }
+    }
+    return { ...info, transportMode };
+  };
+
+  const settled = await Promise.allSettled(adapters.map((a) => probeAgent(a)));
+  const agents: DoctorAgentInfo[] = [];
+  for (const s of settled) {
+    if (s.status === 'fulfilled' && s.value) agents.push(s.value);
   }
+
+  const concurrency: DoctorConcurrencyConfig = {
+    maxConcurrentRuns: config.maxConcurrentRuns,
+    maxConcurrentPerAgent: config.maxConcurrentPerAgent ?? 2,
+    maxQueuedRuns: config.maxQueuedRuns ?? 16,
+    maxWarmWorkers: config.maxWarmWorkers ?? 4,
+    workerIdleTtlMs: config.workerIdleTtlMs ?? 300_000,
+    deltaCoalesceMs: config.deltaCoalesceMs ?? 16,
+    sameCwdWritePolicy: config.sameCwdWritePolicy ?? 'queue',
+    enablePersistentWorkers: config.enablePersistentWorkers !== false,
+    enableAcpTransports: config.enableAcpTransports !== false,
+    enableCodexAppServer: config.enableCodexAppServer !== false,
+    enableSharedCodexAppServer: Boolean(config.enableSharedCodexAppServer),
+  };
 
   const lock = new LockfileStore(agentlinkHome).read();
   const sessions = new SessionStore(agentlinkHome).list();
@@ -127,6 +201,7 @@ export async function runDoctorReport(
     agentlinkHome,
     workspaces,
     agents,
+    concurrency,
     browserManifests: checkBrowserManifests(),
     lockfile: {
       managedSkills: lock.skills.length,
@@ -142,6 +217,7 @@ export async function runDoctorReport(
 }
 
 export function formatDoctorReport(report: DoctorReport): string {
+  const c = report.concurrency;
   const lines = [
     `AgentLink Host Doctor (v${report.hostVersion}, protocol ${report.protocol})`,
     `Node: ${report.nodeVersion} | OS: ${report.platform}/${report.arch}`,
@@ -149,8 +225,13 @@ export function formatDoctorReport(report: DoctorReport): string {
     '',
     `Detected Agents (${report.agents.length}):`,
     ...(report.agents.length
-      ? report.agents.map((a) => `  - ${a.id}: ${a.version ?? 'installed'} (${a.executable})`)
+      ? report.agents.map((a) => `  - ${a.id}: ${a.version ?? 'installed'} [${a.transportMode}] (${a.executable})`)
       : ['  - (none detected)']),
+    '',
+    'Concurrency & Warm Pool Config:',
+    `  - Runs: maxConcurrent=${c.maxConcurrentRuns}, perAgent=${c.maxConcurrentPerAgent}, queue=${c.maxQueuedRuns}, writePolicy=${c.sameCwdWritePolicy}`,
+    `  - Pool: maxWarmWorkers=${c.maxWarmWorkers}, idleTtlMs=${c.workerIdleTtlMs}, deltaCoalesceMs=${c.deltaCoalesceMs}`,
+    `  - Transports: persistent=${c.enablePersistentWorkers}, acp=${c.enableAcpTransports}, codexAppServer=${c.enableCodexAppServer}, sharedCodex=${c.enableSharedCodexAppServer}`,
     '',
     'Browser Native Messaging Manifests:',
     ...report.browserManifests.map(

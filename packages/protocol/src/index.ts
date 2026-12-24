@@ -64,6 +64,8 @@ export type RequestType =
   | 'mcp.remove'
   | 'chat.stream'
   | 'run.cancel'
+  | 'session.warm'
+  | 'session.close'
   | 'cache.get'
   | 'cache.set'
   | 'cache.delete'
@@ -128,6 +130,12 @@ export interface WindowMessage<T = unknown> {
   message: T;
 }
 
+export interface PortInitMessage {
+  channel: typeof WINDOW_CHANNEL;
+  direction: 'port-init';
+  protocol: typeof PROTOCOL_VERSION;
+}
+
 export interface AgentCapabilities {
   acp: boolean;
   skills: boolean;
@@ -160,6 +168,10 @@ export interface HealthInfo {
   arch: string;
   engine: 'ts' | 'wasm';
   activeRuns: number;
+  queuedRuns?: number;
+  warmWorkers?: number;
+  maxConcurrentRuns?: number;
+  maxWarmWorkers?: number;
 }
 
 export type DetectStatus = 'ready' | 'needs-consent' | 'no-host' | 'no-extension' | 'protocol-mismatch';
@@ -185,6 +197,7 @@ export interface ChatRequest {
   prompt: string;
   sessionId?: string;
   cwd?: string;
+  isolateWorktree?: boolean;
   model?: string;
   permissionMode?: PermissionMode;
   skillIds?: string[];
@@ -204,6 +217,40 @@ export interface ChatRequest {
 export interface CancelRequest {
   runId?: string;
   requestId?: string;
+}
+
+export type WorkerTransportType = 'stream-json' | 'acp' | 'app-server' | 'none';
+
+export interface SessionWarmRequest {
+  agentId: AgentId;
+  cwd?: string;
+  isolateWorktree?: boolean;
+  model?: string;
+  sessionId?: string;
+  permissionMode?: PermissionMode;
+  claude?: ClaudeRunOptions;
+  codex?: CodexRunOptions;
+  copilot?: CopilotRunOptions;
+  opencode?: OpenCodeRunOptions;
+  gemini?: GeminiRunOptions;
+  cursor?: CursorRunOptions;
+  kiro?: KiroRunOptions;
+  grok?: GrokRunOptions;
+}
+
+export interface SessionWarmResult {
+  warmed: boolean;
+  sessionId: string;
+  transport: WorkerTransportType;
+}
+
+export interface SessionCloseRequest {
+  sessionId: string;
+}
+
+export interface SessionCloseResult {
+  closed: boolean;
+  sessionId: string;
 }
 
 export interface CacheGetRequest {
@@ -374,6 +421,8 @@ const VALID_REQUEST_TYPES = new Set<string>([
   'mcp.remove',
   'chat.stream',
   'run.cancel',
+  'session.warm',
+  'session.close',
   'cache.get',
   'cache.set',
   'cache.delete',
@@ -437,6 +486,15 @@ export function isWindowMessage(
   if (value.channel !== WINDOW_CHANNEL || value.protocol !== PROTOCOL_VERSION) return false;
   if (direction && value.direction !== direction) return false;
   return value.direction === 'page-to-ext' || value.direction === 'ext-to-page';
+}
+
+export function isPortInitMessage(value: unknown): value is PortInitMessage {
+  if (!isRecord(value)) return false;
+  return (
+    value.channel === WINDOW_CHANNEL &&
+    value.protocol === PROTOCOL_VERSION &&
+    value.direction === 'port-init'
+  );
 }
 
 export function makeError(code: ErrorCode, message: string, retryable = false): ProtocolError {

@@ -1,5 +1,10 @@
 import type { AgentStreamEvent } from '@web-agent-link/protocol';
-import type { BuiltCommand, LineStreamParser, NormalizedRunRequest } from './types.js';
+import {
+  STDIN_PROMPT_THRESHOLD_BYTES,
+  type BuiltCommand,
+  type LineStreamParser,
+  type NormalizedRunRequest,
+} from './types.js';
 
 export function buildCodexArgs(req: NormalizedRunRequest): Omit<BuiltCommand, 'executable'> {
   const opts = req.codex;
@@ -42,6 +47,10 @@ export function buildCodexArgs(req: NormalizedRunRequest): Omit<BuiltCommand, 'e
     }
   }
 
+  if (Buffer.byteLength(req.prompt, 'utf8') > STDIN_PROMPT_THRESHOLD_BYTES) {
+    args.push('-');
+    return { args, stdinText: req.prompt };
+  }
   args.push(req.prompt);
   return { args };
 }

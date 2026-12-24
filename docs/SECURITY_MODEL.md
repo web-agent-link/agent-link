@@ -17,6 +17,9 @@ AgentLink bridges untrusted web pages to locally installed coding agents. Every 
 | **Shell injection when spawning CLIs** | Never uses `shell: true`. Windows `.ps1`/`.cmd` shims unwrap directly to `node <entry.js>`. |
 | **Privilege escalation / orphan processes** | Safe default permission modes (`read-only`/`default`; no bypass/yolo flags). Process-tree termination on cancel (`taskkill /T /F` on Windows, process group signals on POSIX). |
 | **Persistent config corruption** | Ephemeral `session` scope is default for both skills and MCP. Persistent installs create timestamped `.bak` backups, write atomically, and only allow deleting lockfile-tracked bridge entries. |
+| **Cross-origin session / worker bleed** | `BridgeRouter` derives an unspoofable `originKey` (`o_<16hex>`) via HMAC-SHA256 from a `TRUSTED_CONTEXTS` salt and strips page-supplied values. Host partitions `SessionStore`, `SkillManager` session dirs, `McpManager.sessionSpecs`, `RunScheduler`, `WorkerPool`, `WorktreeManager`, and shared `codex app-server` processes strictly by `originKey`/`sessionKey`. `origin.revoke` immediately kills active/queued runs, evicts warm workers, and removes ephemeral artifacts. |
+| **MCP secret leakage on CLI `argv`** | Ephemeral session/inline MCP configs are written to `0o600` temp files (`~/.agentlink/sessions/<sessionKey>/mcp.json`) and passed by path (`--mcp-config <file>` / `--additional-mcp-config @<file>`), never inline in process arguments. |
+| **Overlapping workspace / `.git` corruption** | `RunScheduler` enforces path-ancestry and enclosing `.git`-root write locks for mutating runs (`sameCwdWritePolicy: 'queue'`). Opt-in `isolateWorktree: true` creates host-managed detached worktrees under `~/.agentlink/worktrees/<sessionKey>` with symlink checks. |
 
 ## Reporting Vulnerabilities
 See [SECURITY.md](../SECURITY.md).

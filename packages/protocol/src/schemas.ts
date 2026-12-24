@@ -22,6 +22,8 @@ export const REQUEST_ENVELOPE_SCHEMA = {
         'mcp.remove',
         'chat.stream',
         'run.cancel',
+        'session.warm',
+        'session.close',
         'cache.get',
         'cache.set',
         'cache.delete',

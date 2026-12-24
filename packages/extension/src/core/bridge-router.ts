@@ -39,6 +39,9 @@ export interface NativeHostPort {
   disconnect(): void;
 }
 
+export const DEFAULT_HOST_IDLE_DISCONNECT_MS = 120_000;
+export const DEFAULT_KEEPALIVE_INTERVAL_MS = 25_000;
+
 export interface BridgeRouterDeps {
   extensionVersion: string;
   getConsents: () => Promise<ConsentMap>;
@@ -49,6 +52,8 @@ export interface BridgeRouterDeps {
   getLastHostError: () => string | null;
   setLastHostError: (err: string | null) => void;
   getOriginKey?: (origin: string) => Promise<string>;
+  hostIdleDisconnectMs?: number;
+  keepaliveIntervalMs?: number;
   onConsentRequested?: (origin: string) => void;
   requestSkillApproval?: (origin: string, payload: SkillApprovalPayload) => Promise<SkillApprovalDecision>;
   requestMcpApproval?: (origin: string, payload: McpApprovalPayload) => Promise<McpApprovalDecision>;
@@ -70,15 +75,78 @@ export class BridgeRouter {
   private readonly requestRoutes = new Map<string, HostRoute>();
   private readonly activePorts = new Map<RoutePort, string>();
   private readonly originKeysByOrigin = new Map<string, string>();
+  private readonly hostIdleDisconnectMs: number;
+  private readonly keepaliveIntervalMs: number;
+  private idleDisconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private keepaliveTimer: ReturnType<typeof setInterval> | null = null;
   private hostReqSeq = 0;
   private cancelSeq = 0;
   private revokeSeq = 0;
+  private keepaliveSeq = 0;
   private readonly internalWaiters = new Map<
     string,
     { resolve: (msg: HostOutboundMessage) => void; timer: ReturnType<typeof setTimeout> }
   >();
 
-  constructor(private readonly deps: BridgeRouterDeps) {}
+  constructor(private readonly deps: BridgeRouterDeps) {
+    this.hostIdleDisconnectMs = Math.max(0, deps.hostIdleDisconnectMs ?? DEFAULT_HOST_IDLE_DISCONNECT_MS);
+    this.keepaliveIntervalMs = Math.max(0, deps.keepaliveIntervalMs ?? DEFAULT_KEEPALIVE_INTERVAL_MS);
+  }
+
+  private clearIdleTimer(): void {
+    if (this.idleDisconnectTimer !== null) {
+      clearTimeout(this.idleDisconnectTimer);
+      this.idleDisconnectTimer = null;
+    }
+  }
+
+  private stopKeepalive(): void {
+    if (this.keepaliveTimer !== null) {
+      clearInterval(this.keepaliveTimer);
+      this.keepaliveTimer = null;
+    }
+  }
+
+  private ensureKeepalive(): void {
+    if (!this.nativePort || this.keepaliveIntervalMs <= 0 || this.keepaliveTimer !== null) {
+      return;
+    }
+    const timer = setInterval(() => {
+      if (
+        !this.nativePort ||
+        (this.requestRoutes.size === 0 && this.internalWaiters.size === 0 && this.idleDisconnectTimer === null)
+      ) {
+        this.stopKeepalive();
+        return;
+      }
+      this.keepaliveSeq += 1;
+      try {
+        this.nativePort.postMessage(makeRequest(`ka_${this.keepaliveSeq}`, 'ping'));
+      } catch {
+        this.stopKeepalive();
+      }
+    }, this.keepaliveIntervalMs);
+    (timer as { unref?: () => void }).unref?.();
+    this.keepaliveTimer = timer;
+  }
+
+  private releaseNativePortNow(): void {
+    this.clearIdleTimer();
+    this.stopKeepalive();
+    if (this.nativePort) {
+      const port = this.nativePort;
+      this.nativePort = null;
+      port.disconnect();
+    }
+  }
+
+  dispose(): void {
+    this.releaseNativePortNow();
+    for (const waiter of this.internalWaiters.values()) {
+      clearTimeout(waiter.timer);
+    }
+    this.internalWaiters.clear();
+  }
 
   private nextHostReqId(): string {
     this.hostReqSeq += 1;
@@ -162,14 +230,40 @@ export class BridgeRouter {
   }
 
   private maybeReleaseNativePort(): void {
-    if (this.requestRoutes.size === 0 && this.internalWaiters.size === 0 && this.nativePort) {
-      this.nativePort.disconnect();
-      this.nativePort = null;
+    if (!this.nativePort) {
+      this.clearIdleTimer();
+      this.stopKeepalive();
+      return;
     }
+    if (this.requestRoutes.size > 0 || this.internalWaiters.size > 0) {
+      this.clearIdleTimer();
+      this.ensureKeepalive();
+      return;
+    }
+    if (this.hostIdleDisconnectMs <= 0) {
+      this.releaseNativePortNow();
+      return;
+    }
+    if (this.idleDisconnectTimer !== null) {
+      return;
+    }
+    const timer = setTimeout(() => {
+      this.idleDisconnectTimer = null;
+      if (this.requestRoutes.size === 0 && this.internalWaiters.size === 0) {
+        this.releaseNativePortNow();
+      }
+    }, this.hostIdleDisconnectMs);
+    (timer as { unref?: () => void }).unref?.();
+    this.idleDisconnectTimer = timer;
+    this.ensureKeepalive();
   }
 
   private ensureNativePort(): NativeHostPort | null {
-    if (this.nativePort) return this.nativePort;
+    this.clearIdleTimer();
+    if (this.nativePort) {
+      this.ensureKeepalive();
+      return this.nativePort;
+    }
     this.deps.setLastHostError(null);
 
     const port = this.deps.connectNative({
@@ -183,6 +277,8 @@ export class BridgeRouter {
         }
       },
       onDisconnect: (errMsg) => {
+        this.clearIdleTimer();
+        this.stopKeepalive();
         this.deps.setLastHostError(errMsg);
         this.nativePort = null;
         this.reassembler.clear();
@@ -207,6 +303,9 @@ export class BridgeRouter {
     });
 
     this.nativePort = port;
+    if (port) {
+      this.ensureKeepalive();
+    }
     return port;
   }
 

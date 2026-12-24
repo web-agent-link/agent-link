@@ -229,12 +229,13 @@ export function sweepStaleSessionDirs(
   agentlinkHome = resolveAgentlinkHome(),
   maxAgeMs = DEFAULT_STALE_SESSION_MS,
   now = Date.now(),
-): { removedDirs: string[]; prunedLockEntries: number } {
+): { removedDirs: string[]; prunedLockEntries: number; removedWorktrees: string[] } {
   const sessionsRoot = path.join(agentlinkHome, 'sessions');
   const removedDirs: string[] = [];
 
   if (!fs.existsSync(sessionsRoot)) {
-    return { removedDirs, prunedLockEntries: 0 };
+    const removedWorktrees = sweepStaleWorktreeDirs(agentlinkHome, maxAgeMs, now);
+    return { removedDirs, prunedLockEntries: 0, removedWorktrees };
   }
 
   for (const entry of fs.readdirSync(sessionsRoot, { withFileTypes: true })) {
@@ -264,5 +265,58 @@ export function sweepStaleSessionDirs(
     }
   }
 
-  return { removedDirs, prunedLockEntries };
+  const removedWorktrees = sweepStaleWorktreeDirs(agentlinkHome, maxAgeMs, now);
+  return { removedDirs, prunedLockEntries, removedWorktrees };
+}
+
+function tryPruneGitWorktree(worktreeDir: string): void {
+  const gitMarker = path.join(worktreeDir, '.git');
+  try {
+    if (!fs.existsSync(gitMarker) || !fs.statSync(gitMarker).isFile()) return;
+    const text = fs.readFileSync(gitMarker, 'utf8');
+    const match = /^gitdir:\s*(.+)$/m.exec(text);
+    if (!match?.[1]) return;
+    const gitDir = match[1].trim();
+    // Typical layout: <repo>/.git/worktrees/<name>
+    const idx = gitDir.replace(/\\/g, '/').lastIndexOf('/.git/worktrees/');
+    if (idx > 0) {
+      const repoRoot = gitDir.slice(0, idx);
+      fs.rmSync(gitDir, { recursive: true, force: true });
+      const worktreesMeta = path.join(repoRoot, '.git', 'worktrees');
+      if (fs.existsSync(worktreesMeta) && fs.readdirSync(worktreesMeta).length === 0) {
+        fs.rmdirSync(worktreesMeta);
+      }
+    }
+  } catch {
+    // Best-effort cleanup only.
+  }
+}
+
+export function sweepStaleWorktreeDirs(
+  agentlinkHome = resolveAgentlinkHome(),
+  maxAgeMs = DEFAULT_STALE_SESSION_MS,
+  now = Date.now(),
+): string[] {
+  const worktreesRoot = path.join(agentlinkHome, 'worktrees');
+  const removed: string[] = [];
+  if (!fs.existsSync(worktreesRoot)) {
+    return removed;
+  }
+
+  for (const entry of fs.readdirSync(worktreesRoot, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const full = path.join(worktreesRoot, entry.name);
+    try {
+      const stat = fs.statSync(full);
+      if (now - stat.mtimeMs >= maxAgeMs) {
+        tryPruneGitWorktree(full);
+        fs.rmSync(full, { recursive: true, force: true });
+        removed.push(entry.name);
+      }
+    } catch {
+      // Ignore transient filesystem errors during sweep.
+    }
+  }
+
+  return removed;
 }

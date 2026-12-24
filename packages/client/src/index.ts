@@ -19,6 +19,9 @@ import {
   type RequestType,
   type ResponseEnvelope,
   type Scope,
+  type SessionCloseResult,
+  type SessionWarmRequest,
+  type SessionWarmResult,
   type SkillBundle,
   type ValidationResult,
   type WorkspaceInfo,
@@ -91,6 +94,87 @@ export interface AgentLinkClientOptions {
 export interface StreamChatOptions {
   onEvent: (event: AgentStreamEvent) => void;
   signal?: AbortSignal;
+  /** Optional animation-frame batching for `delta`/`thinking` events (`'raf' | 'none'`). Defaults to `'none'`. */
+  frameBatching?: 'raf' | 'none';
+}
+
+export interface FrameBatcher {
+  push(event: AgentStreamEvent): void;
+  flush(): void;
+  cancel(): void;
+}
+
+export function createFrameBatcher(
+  onEvent: (event: AgentStreamEvent) => void,
+  scheduleFrame?: (cb: () => void) => number,
+  cancelFrame?: (handle: number) => void,
+): FrameBatcher {
+  const raf =
+    scheduleFrame ??
+    (typeof globalThis.requestAnimationFrame === 'function'
+      ? (cb: () => void) => globalThis.requestAnimationFrame(cb)
+      : null);
+  const caf =
+    cancelFrame ??
+    (typeof globalThis.cancelAnimationFrame === 'function'
+      ? (handle: number) => globalThis.cancelAnimationFrame(handle)
+      : null);
+
+  if (!raf) {
+    return {
+      push: onEvent,
+      flush() {},
+      cancel() {},
+    };
+  }
+
+  let bufferedKind: 'delta' | 'thinking' | null = null;
+  let bufferedText = '';
+  let handle: number | null = null;
+
+  const flush = () => {
+    if (handle !== null) {
+      caf?.(handle);
+      handle = null;
+    }
+    if (bufferedKind !== null && bufferedText.length > 0) {
+      const kind = bufferedKind;
+      const text = bufferedText;
+      bufferedKind = null;
+      bufferedText = '';
+      onEvent({ type: kind, text });
+    }
+  };
+
+  return {
+    push(event: AgentStreamEvent) {
+      if (event.type === 'delta' || event.type === 'thinking') {
+        if (bufferedKind !== null && bufferedKind !== event.type) {
+          flush();
+        }
+        bufferedKind = event.type;
+        bufferedText += event.text;
+        if (handle === null) {
+          handle = raf(() => {
+            handle = null;
+            flush();
+          });
+        }
+        return;
+      }
+      flush();
+      onEvent(event);
+    },
+    flush,
+    cancel() {
+      if (handle !== null) {
+        caf?.(handle);
+        handle = null;
+      }
+      bufferedKind = null;
+      bufferedText = '';
+    },
+  };
 }
 
 function createWindowTransport(): ClientTransport {
@@ -98,6 +182,62 @@ function createWindowTransport(): ClientTransport {
     throw new Error('window transport is only available in browsers; pass a custom transport in tests/Node');
   }
   const targetOrigin = window.location.origin;
+
+  if (typeof MessageChannel === 'function') {
+    const channel = new MessageChannel();
+    const port = channel.port1;
+    let portConfirmed = false;
+    let windowListenerAttached = false;
+    let windowListener: ((event: MessageEvent) => void) | null = null;
+
+    const detachWindowListener = () => {
+      if (windowListenerAttached && windowListener) {
+        window.removeEventListener('message', windowListener);
+        windowListenerAttached = false;
+      }
+    };
+
+    window.postMessage(
+      {
+        channel: WINDOW_CHANNEL,
+        direction: 'port-init',
+        protocol: PROTOCOL_VERSION,
+      },
+      targetOrigin,
+      [channel.port2],
+    );
+
+    return {
+      post(message: unknown) {
+        port.postMessage(message);
+      },
+      subscribe(handler: (message: unknown) => void) {
+        port.onmessage = (event: MessageEvent) => {
+          if (!portConfirmed) {
+            portConfirmed = true;
+            detachWindowListener();
+          }
+          handler(event.data);
+        };
+        port.start?.();
+
+        windowListener = (event: MessageEvent) => {
+          if (event.source !== window) return;
+          if (event.origin !== targetOrigin) return;
+          if (!isWindowMessage(event.data, 'ext-to-page')) return;
+          handler(event.data.message);
+        };
+        window.addEventListener('message', windowListener);
+        windowListenerAttached = true;
+
+        return () => {
+          detachWindowListener();
+          port.onmessage = null;
+          port.close();
+        };
+      },
+    };
+  }
 
   return {
     post(message: unknown) {
@@ -345,6 +485,21 @@ export class AgentLinkClient {
   }
 
   /**
+   * Speculatively pre-warms a persistent CLI worker (e.g. on agent/workspace selection or input focus)
+   * to minimize Turn-1 startup latency.
+   */
+  async warmSession(input: SessionWarmRequest): Promise<SessionWarmResult> {
+    return this.call<SessionWarmResult>('session.warm', input);
+  }
+
+  /**
+   * Explicitly closes and evicts warm worker(s) and ephemeral session artifacts for a sessionId.
+   */
+  async closeSession(sessionId: string): Promise<SessionCloseResult> {
+    return this.call<SessionCloseResult>('session.close', { sessionId });
+  }
+
+  /**
    * Origin-isolated, expiring extension cache helpers.
    * Pass `{ secret: true }` to encrypt values at rest with the OS-backed per-origin DEK.
    */
@@ -378,6 +533,7 @@ export class AgentLinkClient {
         void this.cancelRun(activeRunId).catch(() => {});
       }
     };
+    const batcher = options.frameBatching === 'raf' ? createFrameBatcher(options.onEvent) : null;
 
     options.signal?.addEventListener('abort', onAbort, { once: true });
     try {
@@ -388,9 +544,14 @@ export class AgentLinkClient {
             void this.cancelRun(event.runId).catch(() => {});
           }
         }
-        options.onEvent(event);
+        if (batcher) {
+          batcher.push(event);
+        } else {
+          options.onEvent(event);
+        }
       });
     } finally {
+      batcher?.flush();
       options.signal?.removeEventListener('abort', onAbort);
     }
   }

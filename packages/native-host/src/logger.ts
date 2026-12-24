@@ -84,11 +84,11 @@ export class RotatingLogger {
     this.currentSize = (this.currentSize ?? 0) + bytes;
   }
 
-  write(level: 'INFO' | 'WARN' | 'ERROR', message: string): void {
+  write(level: 'INFO' | 'WARN' | 'ERROR', message: string, options?: { mirrorToStderr?: boolean }): void {
     const safe = redactLogText(message);
     const line = `${new Date().toISOString()} [${level}] ${safe}\n`;
 
-    if (this.mirrorToStderr) {
+    if (options?.mirrorToStderr ?? this.mirrorToStderr) {
       process.stderr.write(`[agentlink-host] ${safe}\n`);
     }
 
@@ -113,5 +113,13 @@ export class RotatingLogger {
 
   error(message: string): void {
     this.write('ERROR', message);
+  }
+
+  metric(name: string, fields: Record<string, string | number | boolean | undefined>): void {
+    const clean: Record<string, string | number | boolean> = {};
+    for (const [k, v] of Object.entries(fields)) {
+      if (v !== undefined) clean[k] = v;
+    }
+    this.write('INFO', `[METRIC] ${JSON.stringify({ metric: name, ...clean })}`, { mirrorToStderr: false });
   }
 }

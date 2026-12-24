@@ -21,11 +21,23 @@ export function deriveSessionKey(originKey: string | undefined, sessionId: strin
   return combined;
 }
 
+export type SameCwdWritePolicy = 'queue' | 'reject';
+
 export interface HostConfig {
   allowedWorkspaces: string[];
   allowUnsafeModes: boolean;
   allowStdioMcp: boolean;
   maxConcurrentRuns: number;
+  maxConcurrentPerAgent?: number;
+  maxQueuedRuns?: number;
+  maxWarmWorkers?: number;
+  workerIdleTtlMs?: number;
+  enablePersistentWorkers?: boolean;
+  enableAcpTransports?: boolean;
+  enableCodexAppServer?: boolean;
+  enableSharedCodexAppServer?: boolean;
+  sameCwdWritePolicy?: SameCwdWritePolicy;
+  deltaCoalesceMs?: number;
   runTimeoutMs: number;
   customAgents: Array<{
     id: string;
@@ -48,13 +60,62 @@ export function loadHostConfig(defaultCwd = process.cwd(), homeDir = resolveAgen
     allowedWorkspaces: [defaultCwd],
     allowUnsafeModes: false,
     allowStdioMcp: false,
-    maxConcurrentRuns: 2,
+    maxConcurrentRuns: 4,
+    maxConcurrentPerAgent: 2,
+    maxQueuedRuns: 16,
+    maxWarmWorkers: 4,
+    workerIdleTtlMs: 300_000,
+    enablePersistentWorkers: true,
+    enableAcpTransports: true,
+    enableCodexAppServer: true,
+    enableSharedCodexAppServer: false,
+    sameCwdWritePolicy: 'queue',
+    deltaCoalesceMs: 16,
     runTimeoutMs: 5 * 60 * 1000,
     customAgents: [],
   };
   try {
     if (fs.existsSync(cfgPath)) {
       const raw = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) as Partial<HostConfig>;
+      const maxConcurrentRuns =
+        typeof raw.maxConcurrentRuns === 'number' && Number.isFinite(raw.maxConcurrentRuns) && raw.maxConcurrentRuns >= 1
+          ? Math.min(16, Math.floor(raw.maxConcurrentRuns))
+          : base.maxConcurrentRuns;
+      const maxConcurrentPerAgent =
+        typeof raw.maxConcurrentPerAgent === 'number' &&
+        Number.isFinite(raw.maxConcurrentPerAgent) &&
+        raw.maxConcurrentPerAgent >= 1
+          ? Math.min(maxConcurrentRuns, Math.floor(raw.maxConcurrentPerAgent))
+          : Math.min(2, maxConcurrentRuns);
+      const maxQueuedRuns =
+        typeof raw.maxQueuedRuns === 'number' && Number.isFinite(raw.maxQueuedRuns) && raw.maxQueuedRuns >= 0
+          ? Math.min(64, Math.floor(raw.maxQueuedRuns))
+          : base.maxQueuedRuns;
+      const maxWarmWorkers =
+        typeof raw.maxWarmWorkers === 'number' && Number.isFinite(raw.maxWarmWorkers) && raw.maxWarmWorkers >= 0
+          ? Math.min(16, Math.floor(raw.maxWarmWorkers))
+          : base.maxWarmWorkers;
+      const workerIdleTtlMs =
+        typeof raw.workerIdleTtlMs === 'number' && Number.isFinite(raw.workerIdleTtlMs) && raw.workerIdleTtlMs >= 0
+          ? Math.floor(raw.workerIdleTtlMs)
+          : base.workerIdleTtlMs;
+      const enablePersistentWorkers =
+        typeof raw.enablePersistentWorkers === 'boolean' ? raw.enablePersistentWorkers : base.enablePersistentWorkers;
+      const enableAcpTransports =
+        typeof raw.enableAcpTransports === 'boolean' ? raw.enableAcpTransports : base.enableAcpTransports;
+      const enableCodexAppServer =
+        typeof raw.enableCodexAppServer === 'boolean' ? raw.enableCodexAppServer : base.enableCodexAppServer;
+      const enableSharedCodexAppServer =
+        typeof raw.enableSharedCodexAppServer === 'boolean'
+          ? raw.enableSharedCodexAppServer
+          : base.enableSharedCodexAppServer;
+      const sameCwdWritePolicy: SameCwdWritePolicy =
+        raw.sameCwdWritePolicy === 'reject' ? 'reject' : 'queue';
+      const deltaCoalesceMs =
+        typeof raw.deltaCoalesceMs === 'number' && Number.isFinite(raw.deltaCoalesceMs)
+          ? Math.max(0, Math.min(100, Math.floor(raw.deltaCoalesceMs)))
+          : base.deltaCoalesceMs;
+
       return {
         allowedWorkspaces:
           Array.isArray(raw.allowedWorkspaces) && raw.allowedWorkspaces.length
@@ -62,10 +123,17 @@ export function loadHostConfig(defaultCwd = process.cwd(), homeDir = resolveAgen
             : base.allowedWorkspaces,
         allowUnsafeModes: Boolean(raw.allowUnsafeModes),
         allowStdioMcp: Boolean(raw.allowStdioMcp),
-        maxConcurrentRuns:
-          typeof raw.maxConcurrentRuns === 'number' && raw.maxConcurrentRuns >= 1
-            ? Math.min(8, Math.floor(raw.maxConcurrentRuns))
-            : base.maxConcurrentRuns,
+        maxConcurrentRuns,
+        maxConcurrentPerAgent,
+        maxQueuedRuns,
+        maxWarmWorkers,
+        workerIdleTtlMs,
+        enablePersistentWorkers,
+        enableAcpTransports,
+        enableCodexAppServer,
+        enableSharedCodexAppServer,
+        sameCwdWritePolicy,
+        deltaCoalesceMs,
         runTimeoutMs:
           typeof raw.runTimeoutMs === 'number' && raw.runTimeoutMs >= 1000
             ? raw.runTimeoutMs

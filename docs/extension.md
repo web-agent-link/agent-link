@@ -115,3 +115,13 @@ The extension is the trusted browser-side gatekeeper. It replaces open localhost
 - [ ] Upload & publish to **Chrome Web Store**, **Microsoft Edge Add-ons**, and **Firefox Add-ons (AMO)**.
 - [ ] Pin final production extension IDs into `installers/` manifest templates (`REPLACE_WITH_PROD_EXT_ID`).
 - [ ] *(Optional)* **Safari Web Extension:** package extension + native host binary inside a signed macOS Xcode app wrapper with proper entitlements.
+
+---
+
+## 5. Concurrent Connections & Warm-Pipe Upgrades (Phases 0–4)
+
+- [x] **Persistent HMAC `originKey` (`src/core/origin-key.ts`):** `TRUSTED_CONTEXTS`-scoped 256-bit salt in `chrome.storage.local`; strips any page-supplied `originKey` and attaches verified `o_<16hex>` to host-bound envelopes.
+- [x] **Compact host wire IDs & clean cancellation (`src/core/bridge-router.ts`, `src/core/content-state.ts`):** Maps `(port, pageReqId)` ↔ `h_N` (avoiding 128-char limits and tab collisions), emits `DISCONNECTED` on SW `port.onDisconnect`, cancels in-flight/queued runs on tab close, and dispatches internal `origin.revoke` on Revoke.
+- [x] **Warm host grace window & scoped keepalive:** Keeps `nativePort` open for `hostIdleDisconnectMs` (`120_000ms` default) with a `25s` keepalive active only while routes/warm timer run, stopping cleanly afterward.
+- [x] **`MessageChannel` fast-path (`src/content.ts`):** Upgrades page ↔ content-script transport via `port-init` `MessagePort` transfer with automatic `window.postMessage` fallback.
+- [x] **Popup runtime metrics (`src/popup/popup.html`, `src/popup/popup.ts`):** Displays live `Active`, `Queued`, and `Warm` worker counts from `health` in the **Status** tab while the host is connected.

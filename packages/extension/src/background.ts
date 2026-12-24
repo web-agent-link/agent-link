@@ -608,12 +608,33 @@ chrome.runtime.onMessage.addListener((raw, _sender, sendResponse) => {
       const activeOrigin = activeTab?.url ? normalizeOrigin(activeTab.url) : null;
 
       let agents: unknown[] = [];
+      let hostHealth: {
+        activeRuns?: number;
+        queuedRuns?: number;
+        warmWorkers?: number;
+        maxConcurrentRuns?: number;
+        maxWarmWorkers?: number;
+      } | null = null;
       let hostStatus: 'connected' | 'idle' | 'missing' | 'mismatch' = router.isHostConnected ? 'connected' : 'idle';
       let errorBanner = null;
 
       const healthResp = await router.sendInternal(makeRequest(`popup_h_${Date.now()}`, 'health'), 3_500);
       if (isResponseEnvelope(healthResp) && healthResp.ok && healthResp.data && typeof healthResp.data === 'object') {
-        const health = healthResp.data as { protocol?: string };
+        const health = healthResp.data as {
+          protocol?: string;
+          activeRuns?: number;
+          queuedRuns?: number;
+          warmWorkers?: number;
+          maxConcurrentRuns?: number;
+          maxWarmWorkers?: number;
+        };
+        hostHealth = {
+          activeRuns: health.activeRuns ?? 0,
+          queuedRuns: health.queuedRuns ?? 0,
+          warmWorkers: health.warmWorkers ?? 0,
+          maxConcurrentRuns: health.maxConcurrentRuns,
+          maxWarmWorkers: health.maxWarmWorkers,
+        };
         if (health.protocol && health.protocol !== PROTOCOL_VERSION) {
           hostStatus = 'mismatch';
           errorBanner = formatHostErrorBanner(
@@ -639,6 +660,7 @@ chrome.runtime.onMessage.addListener((raw, _sender, sendResponse) => {
         protocol: PROTOCOL_VERSION,
         extensionVersion: EXT_VERSION,
         hostStatus,
+        hostHealth,
         errorBanner,
         lastHostError,
         activeOrigin,

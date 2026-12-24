@@ -1,6 +1,7 @@
 import type {
   AgentInfo,
   AgentStreamEvent,
+  ChatRequest,
   PermissionMode,
 } from '@web-agent-link/protocol';
 import {
@@ -43,15 +44,18 @@ function makeCliAdapter(spec: {
   command: string;
   capabilities: AgentAdapter['capabilities'];
   binaryCache?: BinaryCache;
+  isMutating?: (req: Partial<ChatRequest>, allowUnsafeModes: boolean) => boolean;
   buildArgs: (req: NormalizedRunRequest) => { args: string[]; stdinText?: string };
   parser: (emit: (event: AgentStreamEvent) => void, sessionId: string) => LineStreamParser;
 }): AgentAdapter {
   const cache = spec.binaryCache ?? defaultBinaryCache;
+  const defaultIsMutating = (req: Partial<ChatRequest>) => req.permissionMode === 'workspace-write' || req.permissionMode === 'default';
   return {
     id: spec.id,
     label: spec.label,
     command: spec.command,
     capabilities: spec.capabilities,
+    isMutating: spec.isMutating ?? defaultIsMutating,
     async detect(options?: { refresh?: boolean }): Promise<AgentInfo | null> {
       const resolved = await cache.resolve(spec.command, options);
       if (!resolved) return null;
@@ -85,6 +89,13 @@ export function createBuiltinAdapters(options?: { binaryCache?: BinaryCache }): 
     command: 'claude',
     capabilities: { acp: false, skills: true, mcp: true, resume: true, streamingJson: true },
     binaryCache,
+    isMutating(req, allowUnsafeModes) {
+      const ov = req.claude?.permissionModeOverride;
+      if (ov === 'plan') return false;
+      if (ov === 'acceptEdits' || ov === 'default' || ov === 'dontAsk') return true;
+      if (ov === 'bypassPermissions' && allowUnsafeModes) return true;
+      return req.permissionMode === 'workspace-write' || req.permissionMode === 'default';
+    },
     buildArgs: buildClaudeArgs,
     parser: createClaudeStreamParser,
   });
@@ -95,6 +106,13 @@ export function createBuiltinAdapters(options?: { binaryCache?: BinaryCache }): 
     command: 'codex',
     capabilities: { acp: false, skills: true, mcp: true, resume: true, streamingJson: true },
     binaryCache,
+    isMutating(req, allowUnsafeModes) {
+      const sb = req.codex?.sandboxMode;
+      if (sb === 'read-only') return false;
+      if (sb === 'workspace-write') return true;
+      if (sb === 'danger-full-access' && allowUnsafeModes) return true;
+      return req.permissionMode === 'workspace-write' || req.permissionMode === 'default';
+    },
     buildArgs: buildCodexArgs,
     parser: createCodexStreamParser,
   });
@@ -105,6 +123,10 @@ export function createBuiltinAdapters(options?: { binaryCache?: BinaryCache }): 
     command: 'copilot',
     capabilities: { acp: true, skills: true, mcp: true, resume: true, streamingJson: true },
     binaryCache,
+    isMutating(req, allowUnsafeModes) {
+      if (req.copilot?.allowAll && allowUnsafeModes) return true;
+      return req.permissionMode === 'workspace-write' || req.permissionMode === 'default';
+    },
     buildArgs: buildCopilotArgs,
     parser: createCopilotStreamParser,
   });
@@ -115,6 +137,13 @@ export function createBuiltinAdapters(options?: { binaryCache?: BinaryCache }): 
     command: 'gemini',
     capabilities: { acp: true, skills: true, mcp: true, resume: false, streamingJson: true },
     binaryCache,
+    isMutating(req, allowUnsafeModes) {
+      const mode = req.gemini?.approvalMode;
+      if (mode === 'plan') return false;
+      if (mode === 'auto_edit' || mode === 'default') return true;
+      if ((mode === 'yolo' || req.gemini?.yolo) && allowUnsafeModes) return true;
+      return req.permissionMode === 'workspace-write' || req.permissionMode === 'default';
+    },
     buildArgs: buildGeminiArgs,
     parser: createGeminiStreamParser,
   });
@@ -125,6 +154,10 @@ export function createBuiltinAdapters(options?: { binaryCache?: BinaryCache }): 
     command: 'opencode',
     capabilities: { acp: false, skills: true, mcp: true, resume: true, streamingJson: true },
     binaryCache,
+    isMutating(req, allowUnsafeModes) {
+      if (req.opencode?.auto && allowUnsafeModes) return true;
+      return req.permissionMode === 'workspace-write' || req.permissionMode === 'default';
+    },
     buildArgs: buildOpenCodeArgs,
     parser: createOpenCodeStreamParser,
   });
@@ -145,6 +178,10 @@ export function createBuiltinAdapters(options?: { binaryCache?: BinaryCache }): 
     command: 'cursor-agent',
     capabilities: { acp: false, skills: false, mcp: true, resume: true, streamingJson: true },
     binaryCache,
+    isMutating(req, allowUnsafeModes) {
+      if (req.cursor?.approveMcps && allowUnsafeModes) return true;
+      return req.permissionMode === 'workspace-write' || req.permissionMode === 'default';
+    },
     buildArgs: buildCursorArgs,
     parser: createCursorStreamParser,
   });
@@ -155,6 +192,10 @@ export function createBuiltinAdapters(options?: { binaryCache?: BinaryCache }): 
     command: 'kiro-cli',
     capabilities: { acp: true, skills: false, mcp: true, resume: false, streamingJson: true },
     binaryCache,
+    isMutating(req, allowUnsafeModes) {
+      if (req.kiro?.trustAllTools && allowUnsafeModes) return true;
+      return req.permissionMode === 'workspace-write' || req.permissionMode === 'default';
+    },
     buildArgs: buildKiroArgs,
     parser: (emit) => createKiroStreamParser(emit),
   });
@@ -165,6 +206,10 @@ export function createBuiltinAdapters(options?: { binaryCache?: BinaryCache }): 
     command: 'grok',
     capabilities: { acp: true, skills: true, mcp: true, resume: true, streamingJson: true },
     binaryCache,
+    isMutating(req, allowUnsafeModes) {
+      if ((req.grok?.yolo || req.grok?.trust) && allowUnsafeModes) return true;
+      return req.permissionMode === 'workspace-write' || req.permissionMode === 'default';
+    },
     buildArgs: buildGrokArgs,
     parser: createGrokStreamParser,
   });

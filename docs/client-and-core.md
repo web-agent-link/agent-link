@@ -133,3 +133,14 @@ This component defines the single canonical contract shared across the web app, 
 - [x] Rust native unit tests passing (`cargo test` — **4 / 4 passing**: path guard, deterministic digest, Ed25519 round-trip, sanitize & MCP compile).
 - [ ] Compile `.wasm` bundles (`pkg/web` & `pkg/node`) once `wasm-pack` + `wasm32-unknown-unknown` target are installed, then wire `@web-agent-link/client` and `@web-agent-link/native-host` onto `core-wasm` by default (keeping TS `core-engine` as JS-only fallback).
 - [ ] Benchmark `.wasm` bundle size and verify MV3 CSP (`wasm-unsafe-eval`) compatibility.
+
+---
+
+## 6. Concurrency, Warm Sessions & Transport Upgrades (Phases 0–4)
+
+- [x] **Protocol additions (`@web-agent-link/protocol`):** `run_queued` stream event, extended `CancelRequest` (`{ runId?, requestId? }`), extended `HealthInfo` (`queuedRuns`, `warmWorkers`, `maxConcurrentRuns`, `maxWarmWorkers`), `session.warm` / `session.close` requests, optional `isolateWorktree?: boolean`, internal `origin.revoke`, `originKey` metadata (`ORIGIN_KEY_RE`), and `PortInitMessage` for `MessageChannel`.
+- [x] **Client SDK upgrades (`@web-agent-link/client`):**
+  - [x] `createWindowTransport()` negotiates a dedicated `MessageChannel` (`MessagePort`) with `content.ts`, falling back seamlessly to `window.postMessage`.
+  - [x] Added `warmSession(req)` and `closeSession(sessionId)` helpers for speculative Turn-1 pre-warming and teardown.
+  - [x] Added `frameBatching?: 'raf' | 'none'` (`createFrameBatcher()`) for smooth multi-panel streaming UI updates.
+  - [x] Captures `runId` on both `run_queued` and `run_started` so `AbortSignal` cancels queued runs immediately.

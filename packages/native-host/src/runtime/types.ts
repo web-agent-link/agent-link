@@ -3,6 +3,7 @@ import type {
   AgentId,
   AgentInfo,
   AgentStreamEvent,
+  ChatRequest,
   ClaudeRunOptions,
   CodexRunOptions,
   CopilotRunOptions,
@@ -15,6 +16,9 @@ import type {
   PermissionMode,
 } from '@web-agent-link/protocol';
 import type { ResolvedExecutable } from './resolve-bin.js';
+
+/** Prompts larger than 16 KiB route via stdin on stdin-capable CLIs to avoid Windows CreateProcess limits. */
+export const STDIN_PROMPT_THRESHOLD_BYTES = 16 * 1024;
 
 export interface NormalizedRunRequest {
   runId: string;
@@ -57,6 +61,7 @@ export interface AgentAdapter {
   readonly command: string;
   readonly capabilities: AgentCapabilities;
   detect(options?: { refresh?: boolean }): Promise<AgentInfo | null>;
+  isMutating?(req: Partial<ChatRequest>, allowUnsafeModes: boolean): boolean;
   buildCommand(resolved: ResolvedExecutable, req: NormalizedRunRequest): BuiltCommand;
   createParser(emit: (event: AgentStreamEvent) => void, sessionId: string): LineStreamParser;
 }
