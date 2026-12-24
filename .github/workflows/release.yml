@@ -48,7 +48,7 @@ jobs:
           npm run build -w @web-agent-link/native-host
           npm run bundle:standalone -w @web-agent-link/native-host
 
-      - name: Build Windows SEA executable and Inno Setup installer
+      - name: Build Windows SEA executable
         if: matrix.os == 'windows-latest'
         shell: pwsh
         run: |
@@ -56,13 +56,91 @@ jobs:
           Push-Location installers/windows
           node --experimental-sea-config sea-config.json
           Copy-Item (node -p "process.execPath") agentlink-host.exe
+          $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" -ErrorAction SilentlyContinue |
+            Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+          if ($signtool) {
+            & $signtool remove /s agentlink-host.exe
+          }
           npx --yes postject agentlink-host.exe NODE_SEA_BLOB agentlink-host.blob `
             --sentinel-fuse NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2
+          Pop-Location
+
+      - name: Upload unsigned Windows host executable for SignPath
+        id: upload-unsigned-host
+        if: matrix.os == 'windows-latest' && vars.ENABLE_SIGNPATH == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-host-windows-x64
+          path: installers/windows/agentlink-host.exe
+          if-no-files-found: error
+
+      - name: Sign Windows host executable with SignPath Foundation
+        if: matrix.os == 'windows-latest' && vars.ENABLE_SIGNPATH == 'true'
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'agent-link' }}
+          signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG || 'release-signing' }}
+          artifact-configuration-slug: agentlink-host-exe
+          github-artifact-id: ${{ steps.upload-unsigned-host.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: signed-host
+
+      - name: Replace and verify signed Windows host executable
+        if: matrix.os == 'windows-latest' && vars.ENABLE_SIGNPATH == 'true'
+        shell: pwsh
+        run: |
+          $signed = Get-ChildItem -Path signed-host -Recurse -Filter 'agentlink-host.exe' | Select-Object -First 1 -ExpandProperty FullName
+          if (-not $signed) { throw "Signed agentlink-host.exe not found in signed-host/" }
+          Copy-Item $signed installers/windows/agentlink-host.exe -Force
+          $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" |
+            Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+          & $signtool verify /pa /v installers/windows/agentlink-host.exe
+
+      - name: Build Windows Inno Setup installer
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          Push-Location installers/windows
           choco install innosetup -y --no-progress
           & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /DChromeExtId=$env:PROD_CHROME_EXT_ID agentlink.iss
           Copy-Item Output\AgentLink-Setup-x64.exe ..\..\release-bin\AgentLink-Setup-x64.exe
           Copy-Item agentlink-host.exe ..\..\release-bin\agentlink-host-windows-x64.exe
           Pop-Location
+
+      - name: Upload unsigned Windows installer for SignPath
+        id: upload-unsigned-setup
+        if: matrix.os == 'windows-latest' && vars.ENABLE_SIGNPATH == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-setup-windows-x64
+          path: release-bin/AgentLink-Setup-x64.exe
+          if-no-files-found: error
+
+      - name: Sign Windows installer with SignPath Foundation
+        if: matrix.os == 'windows-latest' && vars.ENABLE_SIGNPATH == 'true'
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'agent-link' }}
+          signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG || 'release-signing' }}
+          artifact-configuration-slug: agentlink-setup-exe
+          github-artifact-id: ${{ steps.upload-unsigned-setup.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: signed-setup
+
+      - name: Replace and verify signed Windows installer
+        if: matrix.os == 'windows-latest' && vars.ENABLE_SIGNPATH == 'true'
+        shell: pwsh
+        run: |
+          $signed = Get-ChildItem -Path signed-setup -Recurse -Filter 'AgentLink-Setup-x64.exe' | Select-Object -First 1 -ExpandProperty FullName
+          if (-not $signed) { throw "Signed AgentLink-Setup-x64.exe not found in signed-setup/" }
+          Copy-Item $signed release-bin/AgentLink-Setup-x64.exe -Force
+          $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" |
+            Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+          & $signtool verify /pa /v release-bin/AgentLink-Setup-x64.exe
 
       - name: Build macOS SEA binary and archive
         if: matrix.os == 'macos-latest'
@@ -143,6 +221,7 @@ jobs:
       - name: Download native host artifacts
         uses: actions/download-artifact@v4
         with:
+          pattern: host-*
           path: release-assets
           merge-multiple: true
 

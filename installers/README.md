@@ -27,8 +27,20 @@ npx postject agentlink-host.exe NODE_SEA_BLOB agentlink-host.blob \
 - `npx @web-agent-link/setup` *(publish package once released)*
 - `winget` manifest / Homebrew tap formula pointing to signed GitHub Release assets.
 
-## 5. Production Pre-Flight Checklist
+## 5. Free Open-Source Windows Code Signing (SignPath Foundation)
+[`.github/workflows/release.yml`](../.github/workflows/release.yml) is pre-wired for **SignPath Foundation** (`signpath/github-action-submit-signing-request@v3`) behind `vars.ENABLE_SIGNPATH == 'true'` so unsigned draft builds continue working until approved.
+
+1. Apply for a free open-source certificate at [signpath.org](https://signpath.org/) referencing `https://github.com/web-agent-link/agent-link` (MIT license, built on public GitHub Actions).
+2. In your SignPath project, configure:
+   - **Signing policy slug:** `release-signing` (or override via `SIGNPATH_POLICY_SLUG`).
+   - **Artifact configuration slugs:** `agentlink-host-exe` (matches `agentlink-host.exe`) and `agentlink-setup-exe` (matches `AgentLink-Setup-x64.exe`).
+3. Add these under GitHub **Settings → Secrets and variables → Actions**:
+   - **Secret:** `SIGNPATH_API_TOKEN`
+   - **Variables:** `ENABLE_SIGNPATH=true`, `SIGNPATH_ORGANIZATION_ID=<org-uuid>`, and optionally `SIGNPATH_PROJECT_SLUG` (default `agent-link`) / `SIGNPATH_POLICY_SLUG` (default `release-signing`).
+4. Push a `v*` tag — CI strips Node's upstream signature (`signtool remove /s`), injects the SEA blob, signs & verifies `agentlink-host.exe` first, builds `AgentLink-Setup-x64.exe` with the signed host, signs & verifies the installer, then computes `SHA256SUMS.txt` and GitHub Build Provenance attestations.
+
+## 6. Production Pre-Flight Checklist
 - [x] Replace `REPLACE_WITH_PROD_EXT_ID` with the final Chrome Web Store extension ID (`dhabblidbcpkkodgmccbhgbfgnclpemd`). *(Also add Edge Add-ons ID later if Edge assigns a distinct ID.)*
-- [ ] Code-sign Windows binary & installer (eliminates SmartScreen warning).
+- [ ] Apply & enable SignPath Foundation Windows signing (`ENABLE_SIGNPATH=true`) — eliminates SmartScreen "Unknown publisher" warning once reputation builds.
 - [ ] Sign & notarize macOS binary & `.pkg`/`.dmg` (eliminates Gatekeeper block).
 - [ ] Verify clean-VM install on Windows and macOS with **no Node.js installed**.

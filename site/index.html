@@ -1,0 +1,479 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>AgentLink — Connect Web Apps to Local Coding Agents</title>
+    <meta
+      name="description"
+      content="Bridge any web app to your locally installed coding agents (Claude Code, Codex, Copilot, Gemini, OpenCode) over on-demand Native Messaging. Zero open ports, zero daemon."
+    />
+    <link rel="icon" type="image/svg+xml" href="logo.svg" />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <header class="site-header">
+      <div class="container nav-inner">
+        <a class="brand" href="#top" aria-label="AgentLink home">
+          <img src="logo.svg" alt="" width="28" height="28" />
+          <span>AgentLink</span>
+          <span class="version-pill">v0.2.1</span>
+        </a>
+        <nav class="nav-links" aria-label="Primary">
+          <a href="#install">Install</a>
+          <a href="#how-it-works">How it works</a>
+          <a href="#agents">Agents</a>
+          <a href="#developers">Developers</a>
+          <a href="#security">Security</a>
+        </nav>
+        <div class="nav-actions">
+          <a
+            class="btn btn-ghost btn-sm"
+            href="https://github.com/web-agent-link/agent-link"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            GitHub
+          </a>
+          <button id="theme-toggle" class="icon-btn" type="button" aria-label="Toggle color theme" title="Toggle theme">
+            <span id="theme-icon" aria-hidden="true">◐</span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <main id="top">
+      <!-- Hero -->
+      <section class="hero">
+        <div class="container hero-grid">
+          <div class="hero-copy">
+            <span class="eyebrow">Open Source · MIT · Zero Open Ports</span>
+            <h1>Connect web apps to your <span class="accent-text">local coding agents</span></h1>
+            <p class="hero-sub">
+              Let any approved web app stream from Claude Code, OpenAI Codex, GitHub Copilot, Gemini CLI, and more — on
+              demand, directly over browser Native Messaging. No localhost server, no background daemon, no copied API
+              keys.
+            </p>
+            <div class="hero-ctas">
+              <a
+                class="btn btn-primary"
+                href="https://chromewebstore.google.com/detail/agentlink-%E2%80%94-local-agent-b/dhabblidbcpkkodgmccbhgbfgnclpemd"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                Add to Chrome
+              </a>
+              <a
+                class="btn btn-secondary"
+                href="https://github.com/web-agent-link/agent-link/releases/latest"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                Download Host Helper
+              </a>
+            </div>
+            <p class="hero-meta">
+              Works with Chrome, Edge, Brave, and Firefox · Windows, macOS &amp; Linux · Exits to <strong>0 MB RAM</strong> when idle
+            </p>
+          </div>
+
+          <div class="hero-visual" aria-label="AgentLink connection pipeline">
+            <div class="pipeline-card">
+              <div class="pipeline-header">
+                <span class="dot ok"></span>
+                <span class="mono muted">dev.agentlink.host · protocol v1</span>
+                <span class="badge-ok">Warm Pipe</span>
+              </div>
+              <div class="hop-list">
+                <div class="hop">
+                  <div class="hop-badge">1</div>
+                  <div>
+                    <strong>Web App</strong>
+                    <span class="mono muted">@web-agent-link/client</span>
+                  </div>
+                  <span class="hop-tag">MessagePort</span>
+                </div>
+                <div class="hop-arrow" aria-hidden="true">↓</div>
+                <div class="hop">
+                  <div class="hop-badge">2</div>
+                  <div>
+                    <strong>Browser Extension (MV3)</strong>
+                    <span class="mono muted">Per-origin consent + HMAC originKey</span>
+                  </div>
+                  <span class="hop-tag">connectNative</span>
+                </div>
+                <div class="hop-arrow" aria-hidden="true">↓</div>
+                <div class="hop">
+                  <div class="hop-badge">3</div>
+                  <div>
+                    <strong>On-Demand Native Host</strong>
+                    <span class="mono muted">RunScheduler + Fair DRR + WorkerPool</span>
+                  </div>
+                  <span class="hop-tag">stdin / stdout</span>
+                </div>
+                <div class="hop-arrow" aria-hidden="true">↓</div>
+                <div class="hop hop-agents">
+                  <span class="agent-chip">claude</span>
+                  <span class="agent-chip">codex</span>
+                  <span class="agent-chip">copilot</span>
+                  <span class="agent-chip">gemini</span>
+                  <span class="agent-chip">opencode</span>
+                </div>
+              </div>
+              <div class="pipeline-metrics">
+                <div><strong>0.6 ms</strong><span>warm dispatch</span></div>
+                <div><strong>0.03 ms</strong><span>p99 ping @ 6 MiB</span></div>
+                <div><strong>0</strong><span>open TCP ports</span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Value strip -->
+      <section class="highlights">
+        <div class="container highlights-grid">
+          <div class="highlight-card">
+            <h3>Zero Daemon, Zero Ports</h3>
+            <p>Launched strictly by your browser over Native Messaging pipes. Automatically terminates when idle.</p>
+          </div>
+          <div class="highlight-card">
+            <h3>Warm Concurrent Workers</h3>
+            <p>Reuse persistent bidirectional CLI sessions across turns with non-destructive cancellation and fair queueing.</p>
+          </div>
+          <div class="highlight-card">
+            <h3>Explicit User Consent</h3>
+            <p>Every website origin, skill bundle, and MCP server goes through a standalone review dialog before execution.</p>
+          </div>
+          <div class="highlight-card">
+            <h3>Zero-Install Fallback</h3>
+            <p>Users without the extension can still export via File System Access API, pure-TS <code>.zip</code>, or copy-paste prompt.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- End-user install -->
+      <section id="install" class="section">
+        <div class="container">
+          <div class="section-head">
+            <span class="eyebrow">For End Users</span>
+            <h2>Ready in two one-time steps</h2>
+            <p>No admin password, no background service, and no command-line setup required.</p>
+          </div>
+
+          <div class="steps-grid">
+            <article class="step-card">
+              <div class="step-num">Step 1</div>
+              <h3>Install the Browser Extension</h3>
+              <p>Add the MV3 extension from the Chrome Web Store (works on Chrome, Edge, and Brave).</p>
+              <a
+                class="btn btn-primary btn-sm"
+                href="https://chromewebstore.google.com/detail/agentlink-%E2%80%94-local-agent-b/dhabblidbcpkkodgmccbhgbfgnclpemd"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                Open Chrome Web Store →
+              </a>
+            </article>
+
+            <article class="step-card">
+              <div class="step-num">Step 2</div>
+              <h3>Install the Native Host Helper</h3>
+              <p>Download the standalone executable for your OS from GitHub Releases and run it once.</p>
+              <a
+                class="btn btn-secondary btn-sm"
+                href="https://github.com/web-agent-link/agent-link/releases/latest"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                Download Latest Release →
+              </a>
+              <p class="tiny muted">Windows, macOS &amp; Linux · SHA-256 checksums included</p>
+            </article>
+
+            <article class="step-card">
+              <div class="step-num">Step 3</div>
+              <h3>Open a Compatible Web App</h3>
+              <p>
+                Click the AgentLink toolbar icon to confirm <strong>Host Active</strong> and detected CLIs, then approve
+                only the websites you trust.
+              </p>
+              <a class="text-link" href="https://github.com/web-agent-link/agent-link/blob/main/docs/TROUBLESHOOTING.md" target="_blank" rel="noopener noreferrer">
+                Troubleshooting &amp; --doctor guide →
+              </a>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <!-- How it works -->
+      <section id="how-it-works" class="section section-alt">
+        <div class="container">
+          <div class="section-head">
+            <span class="eyebrow">Architecture</span>
+            <h2>Built for low-latency multi-agent workflows</h2>
+            <p>Every hop from browser tab to CLI worker is tuned for responsiveness and fairness.</p>
+          </div>
+          <div class="features-grid">
+            <div class="feature-item">
+              <h4>Dedicated <code>MessageChannel</code></h4>
+              <p>Point-to-point <code>MessagePort</code> between SDK and content script eliminates global <code>window.postMessage</code> broadcast noise.</p>
+            </div>
+            <div class="feature-item">
+              <h4>0 ms TTFT Delta Coalescing</h4>
+              <p>Leading-edge immediate flush for the first token, followed by 60 Hz-aligned <code>16 ms</code> burst batching.</p>
+            </div>
+            <div class="feature-item">
+              <h4>Two-Lane Fair Pipe</h4>
+              <p>Control frames (<code>ping</code>, <code>run.cancel</code>, <code>done</code>) bypass bulk data; 32 KiB round-robin quanta prevent HoL blocking.</p>
+            </div>
+            <div class="feature-item">
+              <h4>Smart Workspace Locking</h4>
+              <p><code>RunScheduler</code> serializes overlapping mutating runs by path ancestry and <code>.git</code> root, or isolates them via opt-in Git worktrees.</p>
+            </div>
+            <div class="feature-item">
+              <h4>Persistent Warm Pool</h4>
+              <p>Speculative <code>warmSession()</code> cuts Turn-1 cold start; follow-up turns and mid-turn cancels reuse the live worker PID.</p>
+            </div>
+            <div class="feature-item">
+              <h4>Shared Codex Multiplexer</h4>
+              <p>Opt-in per-origin multi-thread <code>codex app-server</code> cuts 4-thread RSS by 50–63% with strict cross-origin separation.</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Supported Agents -->
+      <section id="agents" class="section">
+        <div class="container">
+          <div class="section-head">
+            <span class="eyebrow">Supported Agents</span>
+            <h2>Bring the CLIs you already use</h2>
+            <p>AgentLink auto-detects installed binaries and selects the best supported persistent transport.</p>
+          </div>
+          <div class="agents-grid">
+            <div class="agent-card">
+              <div class="agent-top"><strong>Claude Code</strong><span class="mode-pill">stream-json</span></div>
+              <p class="mono muted">claude</p>
+              <p>Duplex bidirectional streaming, non-destructive interrupt, dynamic mode/model switches, <code>0600</code> MCP files.</p>
+            </div>
+            <div class="agent-card">
+              <div class="agent-top"><strong>OpenAI Codex</strong><span class="mode-pill">app-server</span></div>
+              <p class="mono muted">codex</p>
+              <p>Live token &amp; reasoning deltas, <code>turn/interrupt</code>, <code>turn/steer</code>, and opt-in multi-thread multiplexing.</p>
+            </div>
+            <div class="agent-card">
+              <div class="agent-top"><strong>GitHub Copilot CLI</strong><span class="mode-pill">ACP v1</span></div>
+              <p class="mono muted">copilot</p>
+              <p>Explicit ACP <code>protocolVersion: 1</code> negotiation, ephemeral <code>mcpServers</code>, and automatic <code>session/set_model</code>.</p>
+            </div>
+            <div class="agent-card">
+              <div class="agent-top"><strong>Gemini CLI</strong><span class="mode-pill">ACP v1</span></div>
+              <p class="mono muted">gemini</p>
+              <p>ACP v1 worker transport with automatic fallback to async one-shot for older CLI releases.</p>
+            </div>
+            <div class="agent-card">
+              <div class="agent-top"><strong>OpenCode · Cursor · Kiro · Grok</strong><span class="mode-pill">ACP v1</span></div>
+              <p class="mono muted">opencode · cursor-agent · kiro-cli · grok</p>
+              <p>First-class adapter support with safe permission defaults and clean version-keyed capability probing.</p>
+            </div>
+            <div class="agent-card">
+              <div class="agent-top"><strong>Antigravity &amp; Custom CLIs</strong><span class="mode-pill">one-shot</span></div>
+              <p class="mono muted">agy · config.json</p>
+              <p>Define custom allowlisted command templates in <code>~/.agentlink/config.json</code> with zero shell interpolation.</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Developer Quickstart -->
+      <section id="developers" class="section section-alt">
+        <div class="container">
+          <div class="section-head">
+            <span class="eyebrow">For Web App Developers</span>
+            <h2>Integrate in minutes with zero dependencies</h2>
+            <p>Install <code>@web-agent-link/client</code> and connect straight from browser TypeScript.</p>
+          </div>
+
+          <div class="install-bar">
+            <code id="npm-cmd">npm install @web-agent-link/client</code>
+            <button class="btn btn-secondary btn-sm copy-btn" type="button" data-copy-target="npm-cmd">Copy</button>
+          </div>
+
+          <div class="code-panel">
+            <div class="code-tabs" role="tablist" aria-label="SDK examples">
+              <button class="code-tab active" type="button" role="tab" aria-selected="true" data-tab="chat">Warm Stream</button>
+              <button class="code-tab" type="button" role="tab" aria-selected="false" data-tab="detect">Detect &amp; Consent</button>
+              <button class="code-tab" type="button" role="tab" aria-selected="false" data-tab="skills">Skills &amp; MCP</button>
+              <button class="code-tab" type="button" role="tab" aria-selected="false" data-tab="fallback">Zero-Install Fallback</button>
+              <button class="btn btn-ghost btn-sm copy-code-btn" type="button">Copy code</button>
+            </div>
+
+            <pre class="code-block" data-panel="chat"><code>import { AgentLinkClient } from '@web-agent-link/client';
+
+const client = new AgentLinkClient({
+  onDisconnect: (err) =&gt; console.warn('Disconnected:', err.code),
+});
+
+const agents = await client.listAgents();
+const workspaces = await client.listWorkspaces();
+const sessionId = 'chat-main';
+
+// Speculatively warm worker on agent selection / input focus
+await client.warmSession({
+  agentId: agents[0].id,
+  sessionId,
+  cwd: workspaces[0]?.path,
+  permissionMode: 'read-only',
+});
+
+const controller = new AbortController();
+await client.streamChat(
+  {
+    agentId: agents[0].id,
+    sessionId,
+    cwd: workspaces[0]?.path,
+    prompt: 'Summarize the architecture of this repository.',
+    permissionMode: 'read-only',
+  },
+  {
+    signal: controller.signal,
+    frameBatching: 'raf',
+    onEvent: (ev) =&gt; {
+      if (ev.type === 'delta') appendText(ev.text);
+      if (ev.type === 'run_queued') showQueuePos(ev.position);
+      if (ev.type === 'done') console.log(`Done in ${ev.durationMs}ms`);
+    },
+  },
+);
+
+await client.closeSession(sessionId);</code></pre>
+
+            <pre class="code-block" data-panel="detect" hidden><code>import { AgentLinkClient } from '@web-agent-link/client';
+
+const client = new AgentLinkClient();
+let status = await client.detect();
+
+switch (status.status) {
+  case 'no-extension':
+    showInstallExtensionBanner();
+    break;
+  case 'no-host':
+    showDownloadHelperBanner();
+    break;
+  case 'protocol-mismatch':
+    showUpdateBanner();
+    break;
+  case 'needs-consent':
+    status = await client.requestConsent();
+    break;
+  case 'ready':
+    const health = await client.health();
+    console.log('Warm workers:', health.warmWorkers);
+    break;
+}</code></pre>
+
+            <pre class="code-block" data-panel="skills" hidden><code>// Runs local CoreEngine validation before opening the extension review dialog
+const skillPreview = await client.previewSkill(bundle);
+if (skillPreview.valid) {
+  await client.syncSkill({ bundle, sessionId, agentId });
+}
+
+// Prefer ${env:VAR} placeholders — raw secrets are redacted everywhere
+const mcpPreview = await client.previewMcp(mcpSpec, agentId);
+if (mcpPreview.valid) {
+  await client.registerMcp({ spec: mcpSpec, sessionId, agentId });
+}
+
+const installedSkills = await client.listSkills();
+const installedMcp = await client.listMcp();</code></pre>
+
+            <pre class="code-block" data-panel="fallback" hidden><code>import {
+  supportsDirectoryPicker,
+  saveToDirectoryPicker,
+  downloadFallbackZip,
+  buildCopyPrompt,
+} from '@web-agent-link/client';
+
+if (supportsDirectoryPicker()) {
+  const dirHandle = await window.showDirectoryPicker();
+  await saveToDirectoryPicker(dirHandle, { agentId: 'claude', bundle, mcpSpec });
+} else {
+  downloadFallbackZip({ agentId: 'claude', bundle, mcpSpec });
+}
+
+const promptText = buildCopyPrompt({ agentId: 'claude', bundle, mcpSpec });</code></pre>
+          </div>
+
+          <div class="pkg-grid">
+            <a class="pkg-card" href="https://www.npmjs.com/package/@web-agent-link/client" target="_blank" rel="noopener noreferrer">
+              <strong class="mono">@web-agent-link/client</strong>
+              <span>Browser SDK + zero-install fallbacks</span>
+            </a>
+            <a class="pkg-card" href="https://www.npmjs.com/package/@web-agent-link/core-engine" target="_blank" rel="noopener noreferrer">
+              <strong class="mono">@web-agent-link/core-engine</strong>
+              <span>Skill/MCP validation, digests &amp; sanitizers</span>
+            </a>
+            <a class="pkg-card" href="https://www.npmjs.com/package/@web-agent-link/native-host" target="_blank" rel="noopener noreferrer">
+              <strong class="mono">@web-agent-link/native-host</strong>
+              <span>On-demand host, scheduler &amp; warm workers</span>
+            </a>
+            <a class="pkg-card" href="https://www.npmjs.com/package/@web-agent-link/protocol" target="_blank" rel="noopener noreferrer">
+              <strong class="mono">@web-agent-link/protocol</strong>
+              <span>Canonical v1 wire types &amp; JSON Schemas</span>
+            </a>
+          </div>
+        </div>
+      </section>
+
+      <!-- Security -->
+      <section id="security" class="section">
+        <div class="container">
+          <div class="section-head">
+            <span class="eyebrow">Security Model</span>
+            <h2>Defense in depth enforced on the host</h2>
+            <p>Never trusts the browser alone — every boundary is re-verified inside the native host.</p>
+          </div>
+          <div class="security-grid">
+            <div class="sec-item">
+              <h4>Strict Cross-Origin Isolation</h4>
+              <p>Unspoofable HMAC <code>originKey</code> partitions sessions, staged skills, MCP configs, worktrees, and worker pools. Clicking <strong>Revoke</strong> cancels runs immediately.</p>
+            </div>
+            <div class="sec-item">
+              <h4>No Shell Injection</h4>
+              <p>Every CLI spawns with <code>shell: false</code>. Windows npm shims unwrap directly to <code>node &lt;entry.js&gt;</code>, and workspace paths are realpath-jailed.</p>
+            </div>
+            <div class="sec-item">
+              <h4>Zero Secrets on <code>argv</code> or Logs</h4>
+              <p>Ephemeral MCP configs write to <code>0600</code> temp files passed by path. Rotating logs, lockfiles, and review cards automatically redact tokens and keys.</p>
+            </div>
+            <div class="sec-item">
+              <h4>Safe Defaults for Skills &amp; MCP</h4>
+              <p><code>stdio</code> MCP servers are blocked by default, executable scripts are quarantined until approved, and SHA-256 digests are verified end-to-end.</p>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="container footer-inner">
+        <div class="footer-brand">
+          <img src="logo.svg" alt="" width="22" height="22" />
+          <span>AgentLink</span>
+          <span class="muted">· MIT License</span>
+        </div>
+        <div class="footer-links">
+          <a href="https://chromewebstore.google.com/detail/agentlink-%E2%80%94-local-agent-b/dhabblidbcpkkodgmccbhgbfgnclpemd" target="_blank" rel="noopener noreferrer">Chrome Web Store</a>
+          <a href="https://github.com/web-agent-link/agent-link/releases/latest" target="_blank" rel="noopener noreferrer">Releases</a>
+          <a href="https://github.com/web-agent-link/agent-link/blob/main/docs/INTEGRATION.md" target="_blank" rel="noopener noreferrer">Integration Guide</a>
+          <a href="https://github.com/web-agent-link/agent-link/blob/main/PRIVACY.md" target="_blank" rel="noopener noreferrer">Privacy</a>
+          <a href="https://github.com/web-agent-link/agent-link/blob/main/SECURITY.md" target="_blank" rel="noopener noreferrer">Security</a>
+          <a href="https://github.com/web-agent-link/agent-link" target="_blank" rel="noopener noreferrer">GitHub</a>
+        </div>
+      </div>
+    </footer>
+
+    <script src="script.js"></script>
+  </body>
+</html>
