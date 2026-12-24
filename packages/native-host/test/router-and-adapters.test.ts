@@ -25,8 +25,8 @@ test('resolveAllowedWorkspace allows root/subpaths and rejects escapes', () => {
   fs.mkdirSync(sub);
 
   try {
-    assert.equal(resolveAllowedWorkspace(undefined, [root]), fs.realpathSync(root));
-    assert.equal(resolveAllowedWorkspace(sub, [root]), fs.realpathSync(sub));
+    assert.equal(resolveAllowedWorkspace(undefined, [root]), fs.realpathSync.native(root));
+    assert.equal(resolveAllowedWorkspace(sub, [root]), fs.realpathSync.native(sub));
     assert.throws(() => resolveAllowedWorkspace(outside, [root]), /outside allowlisted/);
     assert.throws(() => resolveAllowedWorkspace(path.join(root, '..', path.basename(outside)), [root]), /outside allowlisted/);
   } finally {

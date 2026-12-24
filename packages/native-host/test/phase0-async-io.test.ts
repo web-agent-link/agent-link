@@ -340,7 +340,7 @@ test('resolveAllowedWorkspaceAsync validates containment and invalidates cache o
 
   try {
     const resolved = await resolveAllowedWorkspaceAsync(tempSub, [root]);
-    assert.equal(resolved, fs.realpathSync(tempSub));
+    assert.equal(resolved, fs.realpathSync.native(tempSub));
 
     // Delete and bypass cache check cleanly on error once cache is cleared
     fs.rmSync(tempSub, { recursive: true, force: true });

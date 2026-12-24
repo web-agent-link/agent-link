@@ -148,7 +148,7 @@ export function loadHostConfig(defaultCwd = process.cwd(), homeDir = resolveAgen
 }
 
 export function resolveSafeRealPath(targetPath: string): string {
-  return fs.realpathSync(path.resolve(targetPath));
+  return fs.realpathSync.native(path.resolve(targetPath));
 }
 
 const REALPATH_CACHE_TTL_MS = 15_000;
