@@ -1,10 +1,16 @@
 {
   "name": "@web-agent-link/native-host",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "On-demand Native Messaging host connecting AgentLink extensions to locally installed coding CLIs (claude, codex, copilot, gemini, opencode).",
   "license": "MIT",
   "type": "module",
-  "keywords": ["agentlink", "native-messaging", "mcp", "skills", "cli"],
+  "keywords": [
+    "agentlink",
+    "native-messaging",
+    "mcp",
+    "skills",
+    "cli"
+  ],
   "repository": {
     "type": "git",
     "url": "git+https://github.com/web-agent-link/agent-link.git",
@@ -14,7 +20,12 @@
   "bugs": {
     "url": "https://github.com/web-agent-link/agent-link/issues"
   },
-  "files": ["dist/src", "dist/scripts", "README.md", "LICENSE"],
+  "files": [
+    "dist/src",
+    "dist/scripts",
+    "README.md",
+    "LICENSE"
+  ],
   "main": "./dist/src/index.js",
   "types": "./dist/src/index.d.ts",
   "bin": {

@@ -12,10 +12,20 @@ import {
 import {
   DEK_BYTE_LENGTH,
   KeystoreError,
+  LinuxSecretServiceProtector,
+  MacOsKeychainProtector,
+  WindowsDpapiProtector,
+  commandExistsOnPathNoSpawn,
   createDefaultKeyProtector,
   decodeDekBase64,
   decodeWrappedKeyBase64,
+  hasLinuxSessionBus,
   normalizeVaultOrigin,
+  resolvePowerShellPath,
+  runCommandWithStdin,
+  type CommandExecutionError,
+  type CommandOutput,
+  type CommandRunner,
   type KeyProtector,
 } from '../src/keystore.js';
 import { NativeHostRouter } from '../src/router.js';
@@ -155,4 +165,415 @@ test('default OS keystore protects and unprotects with label binding when availa
     () => protector.unprotect(wrapped, 'agentlink:dek:https://b.example.com'),
     (err: unknown) => err instanceof KeystoreError,
   );
+});
+
+function makeExecError(
+  message: string,
+  opts: { code?: number | string | null; killed?: boolean; stderr?: string } = {},
+): CommandExecutionError {
+  const err = new Error(message) as CommandExecutionError;
+  err.code = opts.code;
+  err.killed = opts.killed;
+  err.stderr = opts.stderr ?? '';
+  return err;
+}
+
+test('runCommandWithStdin rejects cleanly without crashing on early child exit (EPIPE)', async () => {
+  const largePayload = 'x'.repeat(256 * 1024);
+  await assert.rejects(
+    () => runCommandWithStdin(process.execPath, ['-e', 'process.exit(2)'], largePayload, 5_000),
+    (err: unknown) => (err as CommandExecutionError).code === 2,
+  );
+});
+
+test('MacOsKeychainProtector creates via security -i on stdin without -U and handles races/errors safely', async () => {
+  let storedKey: string | null = null;
+  let storedViaStdin = '';
+  const calls: Array<{ kind: 'run' | 'stdin'; args: string[]; timeoutMs?: number }> = [];
+
+  const runner: CommandRunner = {
+    async run(_exe, args, timeoutMs): Promise<CommandOutput> {
+      calls.push({ kind: 'run', args, timeoutMs });
+      if (storedKey === null) {
+        throw makeExecError('not found', { code: 44, stderr: 'security: The specified item could not be found in the keychain.' });
+      }
+      return { stdout: storedKey, stderr: '' };
+    },
+    async runWithStdin(_exe, args, stdinText, timeoutMs): Promise<CommandOutput> {
+      calls.push({ kind: 'stdin', args, timeoutMs });
+      assert.deepEqual(args, ['-i']);
+      assert.equal(args.includes('-U'), false);
+      assert.equal(args.includes('-w'), false);
+      assert.match(stdinText, /^add-generic-password -s "dev\.agentlink\.vault" -a "master-key-v1" -w "[A-Za-z0-9+/=]+"$/m);
+      assert.equal(stdinText.includes(' -U '), false);
+      const match = stdinText.match(/-w "([A-Za-z0-9+/=]+)"/);
+      assert.ok(match && match[1]);
+      storedKey = match[1];
+      storedViaStdin = match[1];
+      return { stdout: '', stderr: '' };
+    },
+  };
+
+  const protector = new MacOsKeychainProtector(runner);
+  const dek = crypto.randomBytes(DEK_BYTE_LENGTH);
+  const wrapped = await protector.protect(dek, 'agentlink:dek:https://a.example.com');
+  assert.ok(storedViaStdin.length > 0);
+  assert.ok((calls[0]?.timeoutMs ?? 0) >= 30_000);
+  assert.ok((calls[1]?.timeoutMs ?? 0) >= 30_000);
+
+  const unwrapped = await new MacOsKeychainProtector(runner).unprotect(wrapped, 'agentlink:dek:https://a.example.com');
+  assert.equal(Buffer.from(unwrapped).equals(dek), true);
+
+  // Transient errors (timeout, locked, canceled) must NOT call add-generic-password.
+  for (const err of [
+    makeExecError('timeout', { killed: true }),
+    makeExecError('locked', { code: 36, stderr: 'errSecInteractionNotAllowed' }),
+    makeExecError('canceled', { code: 128, stderr: 'User canceled' }),
+  ]) {
+    let wrote = false;
+    const failRunner: CommandRunner = {
+      async run() {
+        throw err;
+      },
+      async runWithStdin() {
+        wrote = true;
+        return { stdout: '', stderr: '' };
+      },
+    };
+    const p = new MacOsKeychainProtector(failRunner);
+    await assert.rejects(
+      () => p.protect(dek, 'agentlink:dek:https://a.example.com'),
+      (e: unknown) => e instanceof KeystoreError && e.code === 'KEYSTORE_UNAVAILABLE',
+    );
+    assert.equal(wrote, false);
+  }
+
+  // security -i returning exit 0 with duplicate-item stderr re-reads winner key.
+  const winnerKey = crypto.randomBytes(DEK_BYTE_LENGTH).toString('base64');
+  let findCalls = 0;
+  const raceRunner: CommandRunner = {
+    async run() {
+      findCalls += 1;
+      if (findCalls === 1) throw makeExecError('not found', { code: 44 });
+      return { stdout: winnerKey, stderr: '' };
+    },
+    async runWithStdin() {
+      return { stdout: '', stderr: 'security: SecKeychainItemCreateFromContent: The specified item already exists in the keychain.' };
+    },
+  };
+  const raceProtector = new MacOsKeychainProtector(raceRunner);
+  const raceWrapped = await raceProtector.protect(dek, 'agentlink:dek:https://race.example.com');
+  const directWinner = new MacOsKeychainProtector({
+    async run() {
+      return { stdout: winnerKey, stderr: '' };
+    },
+    async runWithStdin() {
+      throw new Error('should not write');
+    },
+  });
+  const raceUnwrapped = await directWinner.unprotect(raceWrapped, 'agentlink:dek:https://race.example.com');
+  assert.equal(Buffer.from(raceUnwrapped).equals(dek), true);
+
+  // security -i returning exit 0 with non-duplicate stderr must fail closed.
+  const badStderrProtector = new MacOsKeychainProtector({
+    async run() {
+      throw makeExecError('not found', { code: 44 });
+    },
+    async runWithStdin() {
+      return { stdout: '', stderr: 'security: unknown failure' };
+    },
+  });
+  await assert.rejects(
+    () => badStderrProtector.protect(dek, 'agentlink:dek:https://a.example.com'),
+    (e: unknown) => e instanceof KeystoreError && e.code === 'KEYSTORE_UNAVAILABLE',
+  );
+
+  // Corrupted master key on unprotect must surface EXEC_FAILED (not KEYSTORE_UNAVAILABLE).
+  const corruptProtector = new MacOsKeychainProtector({
+    async run() {
+      return { stdout: Buffer.from('short').toString('base64'), stderr: '' };
+    },
+    async runWithStdin() {
+      throw new Error('should not write');
+    },
+  });
+  await assert.rejects(
+    () => corruptProtector.unprotect(wrapped, 'agentlink:dek:https://a.example.com'),
+    (e: unknown) => e instanceof KeystoreError && e.code === 'EXEC_FAILED',
+  );
+});
+
+test('LinuxSecretServiceProtector avoids overwrite on transient failure and serializes creation with lockfile', async () => {
+  const dir = createTempHome();
+  const lockPath = path.join(dir, 'vault.lock');
+  try {
+    const dek = crypto.randomBytes(DEK_BYTE_LENGTH);
+
+    // Transient failures must NOT call secret-tool store.
+    for (const err of [
+      makeExecError('timeout', { killed: true }),
+      makeExecError('dbus down', { code: 1, stderr: 'Cannot autolaunch D-Bus' }),
+      makeExecError('unexpected exit', { code: 2, stderr: '' }),
+    ]) {
+      let wrote = false;
+      const p = new LinuxSecretServiceProtector(
+        {
+          async run() {
+            throw err;
+          },
+          async runWithStdin() {
+            wrote = true;
+            return { stdout: '', stderr: '' };
+          },
+        },
+        lockPath,
+      );
+      await assert.rejects(
+        () => p.protect(dek, 'agentlink:dek:https://a.example.com'),
+        (e: unknown) => e instanceof KeystoreError && e.code === 'KEYSTORE_UNAVAILABLE',
+      );
+      assert.equal(wrote, false);
+    }
+
+    // Two concurrent instances sharing lockPath must only store once and share the same key.
+    let storedKey: string | null = null;
+    let storeCount = 0;
+    const timeouts: number[] = [];
+    const sharedRunner: CommandRunner = {
+      async run(_exe, _args, timeoutMs): Promise<CommandOutput> {
+        if (timeoutMs !== undefined) timeouts.push(timeoutMs);
+        if (storedKey === null) {
+          throw makeExecError('not found', { code: 1, stderr: '' });
+        }
+        return { stdout: storedKey, stderr: '' };
+      },
+      async runWithStdin(_exe, _args, stdinText, timeoutMs): Promise<CommandOutput> {
+        if (timeoutMs !== undefined) timeouts.push(timeoutMs);
+        await new Promise((r) => setTimeout(r, 30));
+        storeCount += 1;
+        storedKey = stdinText;
+        return { stdout: '', stderr: '' };
+      },
+    };
+
+    const p1 = new LinuxSecretServiceProtector(sharedRunner, lockPath);
+    const p2 = new LinuxSecretServiceProtector(sharedRunner, lockPath);
+    const [w1] = await Promise.all([
+      p1.protect(dek, 'agentlink:dek:https://a.example.com'),
+      p2.protect(dek, 'agentlink:dek:https://a.example.com'),
+    ]);
+    assert.equal(storeCount, 1);
+    assert.ok(timeouts.every((t) => t >= 30_000));
+    const u2 = await p2.unprotect(w1, 'agentlink:dek:https://a.example.com');
+    assert.equal(Buffer.from(u2).equals(dek), true);
+    assert.equal(fs.existsSync(lockPath), false);
+
+    // Stale lockfile is cleaned up and creation succeeds.
+    fs.writeFileSync(lockPath, '999999\n', 'utf8');
+    const oldTime = new Date(Date.now() - 120_000);
+    fs.utimesSync(lockPath, oldTime, oldTime);
+    const p3 = new LinuxSecretServiceProtector(
+      {
+        async run() {
+          return { stdout: '', stderr: '' };
+        },
+        async runWithStdin(_exe, _args, stdinText) {
+          storedKey = stdinText;
+          return { stdout: '', stderr: '' };
+        },
+      },
+      lockPath,
+    );
+    await p3.protect(dek, 'agentlink:dek:https://stale.example.com');
+    assert.equal(fs.existsSync(lockPath), false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('P1 strict base64 output validation and concise error diagnostics across all backends', async () => {
+  const dek = crypto.randomBytes(DEK_BYTE_LENGTH);
+  const label = 'agentlink:dek:https://a.example.com';
+
+  // Windows DPAPI: empty output & invalid base64 rejected; script body omitted from errors.
+  for (const stdout of ['', '   ', 'not-valid-base64!!!']) {
+    const win = new WindowsDpapiProtector(
+      {
+        async run() {
+          throw new Error('unused');
+        },
+        async runWithStdin() {
+          return { stdout, stderr: '' };
+        },
+      },
+      () => 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
+    );
+    await assert.rejects(
+      () => win.protect(dek, label),
+      (e: unknown) => e instanceof KeystoreError && e.code === 'EXEC_FAILED',
+    );
+  }
+
+  let usedExe = '';
+  let usedScript = '';
+  const winErr = new WindowsDpapiProtector(
+    {
+      async run() {
+        throw new Error('unused');
+      },
+      async runWithStdin(exe, args) {
+        usedExe = exe;
+        usedScript = args[3] ?? '';
+        throw makeExecError('Command failed: powershell.exe -Command $ErrorActionPreference = "Stop"; Add-Type ...', {
+          code: 1,
+          stderr: 'Exception calling "Unprotect": Key not valid for use in specified state.',
+        });
+      },
+    },
+    () => 'C:\\Custom\\powershell.exe',
+  );
+  await assert.rejects(
+    () => winErr.unprotect(dek, label),
+    (e: unknown) => {
+      assert.ok(e instanceof KeystoreError);
+      assert.equal(e.code, 'EXEC_FAILED');
+      assert.equal(e.message.includes('Add-Type'), false);
+      assert.equal(e.message.includes('Key not valid for use in specified state.'), true);
+      return true;
+    },
+  );
+  assert.equal(usedExe, 'C:\\Custom\\powershell.exe');
+  assert.equal(usedScript.includes('\n'), true);
+  assert.equal(usedScript.includes('{;'), false);
+  assert.equal(usedScript.includes(';}'), false);
+  assert.equal(usedScript.includes('elseif ($in.mode -eq "unprotect")'), true);
+  assert.equal(usedScript.includes('throw "Invalid DPAPI mode"'), true);
+
+  const winMissing = new WindowsDpapiProtector(
+    {
+      async run() {
+        throw new Error('should not run');
+      },
+      async runWithStdin() {
+        throw new Error('should not run');
+      },
+    },
+    () => null,
+  );
+  assert.equal(winMissing.available(), false);
+  await assert.rejects(
+    () => winMissing.protect(dek, label),
+    (e: unknown) => e instanceof KeystoreError && e.code === 'KEYSTORE_UNAVAILABLE',
+  );
+
+  // macOS: malformed base64 rejected; concise stderr preserved in diagnostics.
+  const macInvalid = new MacOsKeychainProtector({
+    async run() {
+      return { stdout: '!!!invalid-base64!!!', stderr: '' };
+    },
+    async runWithStdin() {
+      throw new Error('should not write');
+    },
+  });
+  await assert.rejects(
+    () => macInvalid.unprotect(dek, label),
+    (e: unknown) => e instanceof KeystoreError && e.code === 'EXEC_FAILED' && /invalid base64/i.test(e.message),
+  );
+
+  const macStderr = new MacOsKeychainProtector({
+    async run() {
+      throw makeExecError('locked', { code: 36, stderr: 'errSecInteractionNotAllowed' });
+    },
+    async runWithStdin() {
+      throw new Error('should not write');
+    },
+  });
+  await assert.rejects(
+    () => macStderr.protect(dek, label),
+    (e: unknown) =>
+      e instanceof KeystoreError &&
+      e.code === 'KEYSTORE_UNAVAILABLE' &&
+      e.message.includes('errSecInteractionNotAllowed'),
+  );
+
+  // Linux: malformed base64 rejected; concise stderr preserved in diagnostics.
+  const dir = createTempHome();
+  try {
+    const linuxInvalid = new LinuxSecretServiceProtector(
+      {
+        async run() {
+          return { stdout: '!!!invalid-base64!!!', stderr: '' };
+        },
+        async runWithStdin() {
+          throw new Error('should not write');
+        },
+      },
+      path.join(dir, 'linux.lock'),
+    );
+    await assert.rejects(
+      () => linuxInvalid.unprotect(dek, label),
+      (e: unknown) => e instanceof KeystoreError && e.code === 'EXEC_FAILED' && /invalid base64/i.test(e.message),
+    );
+
+    const linuxStderr = new LinuxSecretServiceProtector(
+      {
+        async run() {
+          throw makeExecError('dbus error', { code: 1, stderr: 'org.freedesktop.secrets not provided' });
+        },
+        async runWithStdin() {
+          throw new Error('should not write');
+        },
+      },
+      path.join(dir, 'linux2.lock'),
+    );
+    await assert.rejects(
+      () => linuxStderr.protect(dek, label),
+      (e: unknown) =>
+        e instanceof KeystoreError &&
+        e.code === 'KEYSTORE_UNAVAILABLE' &&
+        e.message.includes('org.freedesktop.secrets not provided'),
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('P1 executable lookup rejects directories, resolves PowerShell path, and checks Linux session bus', () => {
+  const dir = createTempHome();
+  try {
+    // Directory matching executable name must return false.
+    const fakeDir = path.join(dir, 'secret-tool');
+    fs.mkdirSync(fakeDir);
+    assert.equal(commandExistsOnPathNoSpawn('secret-tool', dir), false);
+    assert.equal(commandExistsOnPathNoSpawn(fakeDir, ''), false);
+
+    // Regular file returns true.
+    const fakeFile = path.join(dir, 'real-tool');
+    fs.writeFileSync(fakeFile, 'bin', 'utf8');
+    fs.chmodSync(fakeFile, 0o755);
+    assert.equal(commandExistsOnPathNoSpawn('real-tool', dir), true);
+
+    // resolvePowerShellPath prefers SystemRoot, falls back to PATH, else null.
+    const fakeSysRoot = path.join(dir, 'Win');
+    const sysPsDir = path.join(fakeSysRoot, 'System32', 'WindowsPowerShell', 'v1.0');
+    fs.mkdirSync(sysPsDir, { recursive: true });
+    const sysPs = path.join(sysPsDir, 'powershell.exe');
+    fs.writeFileSync(sysPs, 'ps', 'utf8');
+    const pathPsDir = path.join(dir, 'PathBin');
+    fs.mkdirSync(pathPsDir, { recursive: true });
+    const pathPs = path.join(pathPsDir, 'powershell.exe');
+    fs.writeFileSync(pathPs, 'ps', 'utf8');
+
+    assert.equal(resolvePowerShellPath({ systemRoot: fakeSysRoot, pathEnv: pathPsDir }), sysPs);
+    assert.equal(resolvePowerShellPath({ systemRoot: path.join(dir, 'NoWin'), pathEnv: pathPsDir }), pathPs);
+    assert.equal(resolvePowerShellPath({ systemRoot: path.join(dir, 'NoWin'), pathEnv: path.join(dir, 'Empty') }), null);
+
+    // hasLinuxSessionBus checks DBUS_SESSION_BUS_ADDRESS and rejects non-socket bus file.
+    assert.equal(hasLinuxSessionBus({ DBUS_SESSION_BUS_ADDRESS: 'unix:path=/run/user/1000/bus' }), true);
+    assert.equal(hasLinuxSessionBus({ DBUS_SESSION_BUS_ADDRESS: '   ' }), false);
+    fs.writeFileSync(path.join(dir, 'bus'), 'not-a-socket', 'utf8');
+    assert.equal(hasLinuxSessionBus({ XDG_RUNTIME_DIR: dir }), false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
