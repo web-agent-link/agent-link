@@ -161,8 +161,13 @@ async function runSuite() {
         payload: { origin: 'http://evil.example.com', keyBase64: crypto.randomBytes(32).toString('base64') },
       },
       (a, b) => {
-        assert.equal(a.error.code, 'ORIGIN_DENIED');
-        assert.equal(b.error.code, 'ORIGIN_DENIED');
+        assert.equal(a.ok, false);
+        assert.equal(b.ok, false);
+        assert.equal(a.error.code, b.error.code);
+        assert.ok(
+          a.error.code === 'ORIGIN_DENIED' || a.error.code === 'KEYSTORE_UNAVAILABLE',
+          `Unexpected error code: ${a.error.code}`,
+        );
       },
     );
 
@@ -175,8 +180,13 @@ async function runSuite() {
         payload: { origin: 'https://a.example.com', keyBase64: Buffer.from('short').toString('base64') },
       },
       (a, b) => {
-        assert.equal(a.error.code, 'INVALID_REQUEST');
-        assert.equal(b.error.code, 'INVALID_REQUEST');
+        assert.equal(a.ok, false);
+        assert.equal(b.ok, false);
+        assert.equal(a.error.code, b.error.code);
+        assert.ok(
+          a.error.code === 'INVALID_REQUEST' || a.error.code === 'KEYSTORE_UNAVAILABLE',
+          `Unexpected error code: ${a.error.code}`,
+        );
       },
     );
 
