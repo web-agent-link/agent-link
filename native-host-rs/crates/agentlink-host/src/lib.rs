@@ -1,0 +1,15 @@
+pub mod coalescer;
+pub mod doctor;
+pub mod keystore;
+pub mod logger;
+pub mod mcp;
+pub mod process;
+pub mod protocol;
+pub mod resolve_bin;
+pub mod router;
+pub mod runtime;
+pub mod scheduler;
+pub mod security;
+pub mod sessions;
+pub mod skills;
+pub mod worktrees;

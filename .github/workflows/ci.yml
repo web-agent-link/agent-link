@@ -35,6 +35,8 @@ jobs:
 
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
 
       - name: Install dependencies
         run: npm ci
@@ -50,6 +52,16 @@ jobs:
 
       - name: Run Rust core-wasm unit tests
         run: cargo test --manifest-path packages/core-wasm/Cargo.toml
+
+      - name: Validate Rust native host (fmt, clippy, test, release build)
+        run: |
+          cargo fmt --manifest-path native-host-rs/Cargo.toml --all -- --check
+          cargo clippy --manifest-path native-host-rs/Cargo.toml --workspace --all-targets -- -D warnings
+          cargo test --manifest-path native-host-rs/Cargo.toml --workspace
+          cargo build --manifest-path native-host-rs/Cargo.toml --release -p agentlink-host
+
+      - name: Run TS vs Rust differential parity harness
+        run: node native-host-rs/scripts/diff-parity.mjs
 
   security:
     name: Dependency & Audit Checks

@@ -48,8 +48,12 @@ jobs:
           npm run build -w @web-agent-link/native-host
           npm run bundle:standalone -w @web-agent-link/native-host
 
+      - name: Setup Rust toolchain (for optional Rust host builds)
+        if: vars.USE_RUST_NATIVE_HOST == 'true'
+        uses: dtolnay/rust-toolchain@stable
+
       - name: Build Windows SEA executable
-        if: matrix.os == 'windows-latest'
+        if: matrix.os == 'windows-latest' && vars.USE_RUST_NATIVE_HOST != 'true'
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Path release-bin -Force | Out-Null
@@ -64,6 +68,14 @@ jobs:
           npx --yes postject agentlink-host.exe NODE_SEA_BLOB agentlink-host.blob `
             --sentinel-fuse NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2
           Pop-Location
+
+      - name: Build Windows Rust native host executable
+        if: matrix.os == 'windows-latest' && vars.USE_RUST_NATIVE_HOST == 'true'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path release-bin -Force | Out-Null
+          cargo build --manifest-path native-host-rs/Cargo.toml --release --locked -p agentlink-host
+          Copy-Item native-host-rs/target/release/agentlink-host.exe installers/windows/agentlink-host.exe -Force
 
       - name: Upload unsigned Windows host executable for SignPath
         id: upload-unsigned-host
@@ -143,7 +155,7 @@ jobs:
           & $signtool verify /pa /v release-bin/AgentLink-Setup-x64.exe
 
       - name: Build macOS SEA binary and archive
-        if: matrix.os == 'macos-latest'
+        if: matrix.os == 'macos-latest' && vars.USE_RUST_NATIVE_HOST != 'true'
         run: |
           mkdir -p release-bin stage-macos
           cat > sea-config.json <<'EOF'
@@ -166,8 +178,19 @@ jobs:
           chmod +x stage-macos/agentlink-host stage-macos/install.sh stage-macos/uninstall.sh
           tar -czf release-bin/AgentLink-macOS-arm64.tar.gz -C stage-macos .
 
+      - name: Build macOS Rust binary and archive
+        if: matrix.os == 'macos-latest' && vars.USE_RUST_NATIVE_HOST == 'true'
+        run: |
+          mkdir -p release-bin stage-macos
+          cargo build --manifest-path native-host-rs/Cargo.toml --release --locked -p agentlink-host
+          cp native-host-rs/target/release/agentlink-host stage-macos/agentlink-host
+          codesign --sign - stage-macos/agentlink-host
+          cp installers/macos/install.sh installers/macos/uninstall.sh stage-macos/
+          chmod +x stage-macos/agentlink-host stage-macos/install.sh stage-macos/uninstall.sh
+          tar -czf release-bin/AgentLink-macOS-arm64.tar.gz -C stage-macos .
+
       - name: Build Linux SEA binary and archive
-        if: matrix.os == 'ubuntu-latest'
+        if: matrix.os == 'ubuntu-latest' && vars.USE_RUST_NATIVE_HOST != 'true'
         run: |
           mkdir -p release-bin stage-linux
           cat > sea-config.json <<'EOF'
@@ -183,6 +206,16 @@ jobs:
           cp "$(node -p process.execPath)" stage-linux/agentlink-host
           npx --yes postject stage-linux/agentlink-host NODE_SEA_BLOB agentlink-host.blob \
             --sentinel-fuse NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2
+          cp installers/linux/install.sh installers/linux/uninstall.sh stage-linux/
+          chmod +x stage-linux/agentlink-host stage-linux/install.sh stage-linux/uninstall.sh
+          tar -czf release-bin/AgentLink-linux-x64.tar.gz -C stage-linux .
+
+      - name: Build Linux Rust binary and archive
+        if: matrix.os == 'ubuntu-latest' && vars.USE_RUST_NATIVE_HOST == 'true'
+        run: |
+          mkdir -p release-bin stage-linux
+          cargo build --manifest-path native-host-rs/Cargo.toml --release --locked -p agentlink-host
+          cp native-host-rs/target/release/agentlink-host stage-linux/agentlink-host
           cp installers/linux/install.sh installers/linux/uninstall.sh stage-linux/
           chmod +x stage-linux/agentlink-host stage-linux/install.sh stage-linux/uninstall.sh
           tar -czf release-bin/AgentLink-linux-x64.tar.gz -C stage-linux .
