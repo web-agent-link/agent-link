@@ -559,10 +559,12 @@ test('P1 executable lookup rejects directories, resolves PowerShell path, and ch
     fs.mkdirSync(sysPsDir, { recursive: true });
     const sysPs = path.join(sysPsDir, 'powershell.exe');
     fs.writeFileSync(sysPs, 'ps', 'utf8');
+    fs.chmodSync(sysPs, 0o755);
     const pathPsDir = path.join(dir, 'PathBin');
     fs.mkdirSync(pathPsDir, { recursive: true });
     const pathPs = path.join(pathPsDir, 'powershell.exe');
     fs.writeFileSync(pathPs, 'ps', 'utf8');
+    fs.chmodSync(pathPs, 0o755);
 
     assert.equal(resolvePowerShellPath({ systemRoot: fakeSysRoot, pathEnv: pathPsDir }), sysPs);
     assert.equal(resolvePowerShellPath({ systemRoot: path.join(dir, 'NoWin'), pathEnv: pathPsDir }), pathPs);
