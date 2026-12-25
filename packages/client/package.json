@@ -1,6 +1,6 @@
 {
   "name": "@web-agent-link/client",
-  "version": "0.2.1",
+  "version": "0.2.3",
   "description": "Zero-dependency browser SDK for connecting web apps to local coding agents via AgentLink, with zero-install fallbacks.",
   "license": "MIT",
   "type": "module",
@@ -28,8 +28,8 @@
     "access": "public"
   },
   "dependencies": {
-    "@web-agent-link/protocol": "0.2.1",
-    "@web-agent-link/core-engine": "0.2.1"
+    "@web-agent-link/protocol": "0.2.3",
+    "@web-agent-link/core-engine": "0.2.3"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",

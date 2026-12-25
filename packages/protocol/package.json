@@ -1,6 +1,6 @@
 {
   "name": "@web-agent-link/protocol",
-  "version": "0.2.1",
+  "version": "0.2.3",
   "description": "Canonical v1 wire protocol types, runtime guards, and JSON Schemas for AgentLink.",
   "license": "MIT",
   "type": "module",

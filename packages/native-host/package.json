@@ -1,6 +1,6 @@
 {
   "name": "@web-agent-link/native-host",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "On-demand Native Messaging host connecting AgentLink extensions to locally installed coding CLIs (claude, codex, copilot, gemini, opencode).",
   "license": "MIT",
   "type": "module",
@@ -35,8 +35,8 @@
     "access": "public"
   },
   "dependencies": {
-    "@web-agent-link/protocol": "0.2.1",
-    "@web-agent-link/core-engine": "0.2.1"
+    "@web-agent-link/protocol": "0.2.3",
+    "@web-agent-link/core-engine": "0.2.3"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
