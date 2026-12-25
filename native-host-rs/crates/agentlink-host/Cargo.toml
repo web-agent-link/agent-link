@@ -24,13 +24,13 @@ getrandom.workspace = true
 regex.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-sha2.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 url.workspace = true
 zeroize.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+sha2.workspace = true
 windows-sys.workspace = true
 
 [dev-dependencies]

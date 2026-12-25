@@ -10,6 +10,7 @@ use aes_gcm::{Aes256Gcm, Nonce};
 use agentlink_core::{decode_base64_strict, ErrorCode};
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
+#[cfg(windows)]
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 use url::Url;
